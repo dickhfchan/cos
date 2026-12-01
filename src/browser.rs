@@ -10,8 +10,8 @@
 //! Servo is `!Send` and only one engine may exist per process, so `Browser`
 //! lives on the UI thread inside the app state and is created once.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,9 +24,9 @@ use euclid::{Box2D, Point2D, Scale};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use servo::{
     Code, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent, LoadStatus, Location, Modifiers,
-    NamedKey, NavigationRequest, Preferences, UserAgentPlatform, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, TouchEvent,
-    TouchEventType, TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta,
-    WheelEvent, WheelMode,
+    NamedKey, NavigationRequest, Preferences, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext,
+    TouchEvent, TouchEventType, TouchId, TouchPointerType, UserAgentPlatform, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewId, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -36,51 +36,40 @@ use crate::gesture::Pt;
 /// long; Servo can't finish a layout if it's resized every frame.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
 
+/// Events from Servo's delegate callbacks, collected for the next `tick`.
 #[derive(Default)]
 struct Shared {
-    needs_paint: Cell<bool>,
-    url: RefCell<Option<Url>>,
-    title: RefCell<Option<String>>,
-    load: Cell<Option<LoadStatus>>,
-    /// URL a page tried to open in a new window (`target=_blank`).
-    popup_url: RefCell<Option<Url>>,
-    popup: RefCell<Option<WebView>>,
+    /// WebViews with a new frame ready to paint.
+    dirty: RefCell<HashSet<WebViewId>>,
+    /// WebViews that pages opened (`window.open`, `target=_blank`); each
+    /// becomes a new tab.
+    opened: RefCell<Vec<WebView>>,
+    /// WebViews whose page closed itself (`window.close()`).
+    closed: RefCell<Vec<WebViewId>>,
     ctx: RefCell<Option<Rc<dyn RenderingContext>>>,
 }
 
+/// One delegate shared by every tab; events are keyed by WebView id.
 struct Delegate(Rc<Shared>);
 
 impl WebViewDelegate for Delegate {
-    fn notify_new_frame_ready(&self, _: WebView) {
-        self.0.needs_paint.set(true);
-    }
-    fn notify_url_changed(&self, _: WebView, url: Url) {
-        *self.0.url.borrow_mut() = Some(url);
-    }
-    fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
-        *self.0.title.borrow_mut() = title;
-    }
-    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
-        self.0.load.set(Some(status));
+    fn notify_new_frame_ready(&self, webview: WebView) {
+        self.0.dirty.borrow_mut().insert(webview.id());
     }
     fn request_navigation(&self, _: WebView, request: NavigationRequest) {
         request.allow();
     }
-    fn request_create_new(&self, _: WebView, request: servo::CreateNewWebViewRequest) {
-        // Phone browser with one tab: capture the popup's URL and open it
-        // in the main view instead.
+    fn request_create_new(&self, parent: WebView, request: servo::CreateNewWebViewRequest) {
         let Some(ctx) = self.0.ctx.borrow().clone() else { return };
-        let popup = request.builder(ctx).delegate(Rc::new(PopupDelegate(self.0.clone()))).build();
-        *self.0.popup.borrow_mut() = Some(popup);
+        let webview = request
+            .builder(ctx)
+            .delegate(parent.delegate())
+            .hidpi_scale_factor(parent.hidpi_scale_factor())
+            .build();
+        self.0.opened.borrow_mut().push(webview);
     }
-}
-
-struct PopupDelegate(Rc<Shared>);
-
-impl WebViewDelegate for PopupDelegate {
-    fn request_navigation(&self, _: WebView, request: NavigationRequest) {
-        *self.0.popup_url.borrow_mut() = Some(request.url.clone());
-        request.deny();
+    fn notify_closed(&self, webview: WebView) {
+        self.0.closed.borrow_mut().push(webview.id());
     }
 }
 
@@ -95,10 +84,53 @@ impl EventLoopWaker for Waker {
     }
 }
 
+/// A browser tab: one Servo WebView plus what we show for it.
+pub struct Tab {
+    webview: WebView,
+    /// Showing our native start page instead of the web page.
+    pub start_page: bool,
+    /// The tab's latest rendered page, as horizontal strips: (image, height
+    /// in pixels). See [`strips`]. Kept for background tabs as their
+    /// thumbnail in the tab overview.
+    pub frame: Vec<(img::Handle, u32)>,
+    /// When `frame` was last read back.
+    painted: Option<Instant>,
+}
+
+impl Tab {
+    /// The current page URL (ignoring the engine's initial `about:blank`).
+    pub fn url(&self) -> Option<Url> {
+        self.webview.url().filter(|u| u.scheme() != "about")
+    }
+
+    /// Display host, e.g. "servo.org".
+    pub fn host(&self) -> String {
+        match self.url() {
+            Some(u) => u.host_str().map(|h| h.trim_start_matches("www.").to_string()).unwrap_or_else(|| u.to_string()),
+            None => String::new(),
+        }
+    }
+
+    /// Title for the tab overview.
+    pub fn title(&self) -> String {
+        if self.start_page || self.url().is_none() {
+            return "Start Page".into();
+        }
+        match self.webview.page_title().filter(|t| !t.trim().is_empty()) {
+            Some(t) => t.trim().to_string(),
+            None => self.host(),
+        }
+    }
+
+    pub fn loading(&self) -> bool {
+        matches!(self.webview.load_status(), LoadStatus::Started | LoadStatus::HeadParsed)
+    }
+}
+
 pub struct Browser {
     servo: Servo,
     ctx: Rc<SoftwareRenderingContext>,
-    webview: WebView,
+    delegate: Rc<Delegate>,
     shared: Rc<Shared>,
     wake_rx: Arc<Mutex<Option<UnboundedReceiver<()>>>>,
     scale: f32,
@@ -106,15 +138,18 @@ pub struct Browser {
     touches: HashMap<u64, Pt>,
     /// When the last finger lifted; Servo keeps flinging for a while.
     last_touch: Option<Instant>,
-    /// The latest rendered page, as horizontal strips: (image, height in
-    /// pixels). See [`strips`].
-    pub frame: Vec<(img::Handle, u32)>,
-    /// Showing our native start page instead of a web page.
-    pub start_page: bool,
+    tabs: Vec<Tab>,
+    active: usize,
+    /// The tab overview is showing, so background tabs' thumbnails are
+    /// kept fresh.
+    overview: bool,
+    /// A background tab being captured for its thumbnail, and when it was
+    /// made visible. See [`Browser::refresh_thumbnail`].
+    capture: Option<(WebViewId, Instant)>,
 }
 
 impl Browser {
-    /// Starts the (single, process-wide) Servo engine.
+    /// Starts the (single, process-wide) Servo engine with one tab.
     /// `initial` is loaded as the first page (it must be given here: a
     /// `load` right after creation is dropped by Servo).
     pub fn new(viewport: Size, scale: f32, initial: Option<&str>) -> Result<Self, String> {
@@ -136,30 +171,25 @@ impl Browser {
 
         let shared = Rc::new(Shared::default());
         let ctx_dyn: Rc<dyn RenderingContext> = ctx.clone();
-        *shared.ctx.borrow_mut() = Some(ctx_dyn.clone());
-        let initial = initial.and_then(to_url);
-        let mut builder = WebViewBuilder::new(&servo, ctx_dyn)
-            .delegate(Rc::new(Delegate(shared.clone())))
-            .hidpi_scale_factor(Scale::new(scale));
-        if let Some(url) = &initial {
-            builder = builder.url(url.clone());
-        }
-        let webview = builder.build();
-        webview.set_focused(true);
+        *shared.ctx.borrow_mut() = Some(ctx_dyn);
 
-        Ok(Self {
+        let mut browser = Self {
             servo,
             ctx,
-            webview,
+            delegate: Rc::new(Delegate(shared.clone())),
             shared,
             wake_rx: Arc::new(Mutex::new(Some(rx))),
             scale,
             pending_resize: None,
             touches: HashMap::new(),
             last_touch: None,
-            frame: Vec::new(),
-            start_page: initial.is_none(),
-        })
+            tabs: Vec::new(),
+            active: 0,
+            overview: false,
+            capture: None,
+        };
+        browser.new_tab(initial);
+        Ok(browser)
     }
 
     /// Wakes the app whenever Servo has work to do.
@@ -171,42 +201,81 @@ impl Browser {
         })
     }
 
-    /// Pumps Servo; repaints and reads back a frame when one is ready.
-    /// Returns true if `frame` changed.
+    /// Pumps Servo; repaints and reads back the active tab when it has a
+    /// new frame. Returns true if its frame changed.
     pub fn tick(&mut self) -> bool {
         if let Some((size, at)) = self.pending_resize {
             if at.elapsed() >= RESIZE_DEBOUNCE {
                 self.pending_resize = None;
                 if size != self.ctx.size() {
-                    self.webview.resize(size);
+                    // All tabs share the rendering context, so this resizes
+                    // every tab.
+                    self.tab().webview.resize(size);
                 }
             }
         }
         self.servo.spin_event_loop();
 
-        // A page asked to open a new window: load it here instead.
-        if let Some(url) = self.shared.popup_url.borrow_mut().take() {
-            self.shared.popup.borrow_mut().take();
-            self.webview.load(url);
+        // Pages that opened a new window get a new tab, shown right away.
+        let opened: Vec<WebView> = self.shared.opened.borrow_mut().drain(..).collect();
+        for webview in opened {
+            self.tabs.push(Tab { webview, start_page: false, frame: Vec::new(), painted: None });
+            self.activate(self.tabs.len() - 1);
+        }
+        let closed: Vec<WebViewId> = self.shared.closed.borrow_mut().drain(..).collect();
+        for id in closed {
+            if let Some(i) = self.tabs.iter().position(|t| t.webview.id() == id) {
+                self.close(i);
+            }
         }
 
-        if !self.shared.needs_paint.replace(false) {
+        if let Some((id, since)) = self.capture {
+            // Wait for the captured tab's own frame after the swap (a frame
+            // already in flight may still show the old scene).
+            let Some(i) = self.tabs.iter().position(|t| t.webview.id() == id) else {
+                self.end_capture();
+                return false;
+            };
+            let ready = since.elapsed() >= Duration::from_millis(60) && self.shared.dirty.borrow_mut().remove(&id);
+            if ready {
+                self.read_back(i);
+            }
+            if ready || since.elapsed() >= Duration::from_secs(1) {
+                self.end_capture();
+            }
             return false;
         }
+
+        let active_id = self.tab().webview.id();
+        if self.shared.dirty.borrow_mut().remove(&active_id) {
+            return self.read_back(self.active);
+        }
+        if self.overview {
+            self.refresh_thumbnail();
+        }
+        false
+    }
+
+    /// Paints tab `i` (which must be the only visible WebView) and stores
+    /// the result as its frame.
+    fn read_back(&mut self, i: usize) -> bool {
         if self.ctx.make_current().is_err() {
             return false;
         }
-        self.webview.paint();
+        self.tabs[i].webview.paint();
         let size = self.ctx.size();
         let rect = Box2D::new(Point2D::new(0, 0), Point2D::new(size.width as i32, size.height as i32));
         // Read before `present`: the back buffer is undefined afterwards.
         let changed = match self.ctx.read_to_image(rect) {
             Some(rgba) => {
                 // Debug aid: COS_DUMP_FRAME=/path/frame.png saves each frame.
-                if let Ok(path) = std::env::var("COS_DUMP_FRAME") {
-                    let _ = rgba.save(&path);
+                if i == self.active {
+                    if let Ok(path) = std::env::var("COS_DUMP_FRAME") {
+                        let _ = rgba.save(&path);
+                    }
                 }
-                self.frame = strips(size.width, rgba.into_raw());
+                self.tabs[i].frame = strips(size.width, rgba.into_raw());
+                self.tabs[i].painted = Some(Instant::now());
                 true
             }
             None => false,
@@ -215,82 +284,208 @@ impl Browser {
         changed
     }
 
+    /// Background tabs are never on screen, so while the overview is open
+    /// their pages are captured for thumbnails: one tab at a time, at most
+    /// once a second each, when it has no thumbnail yet or has changed.
+    /// The tab is made the only visible WebView until Servo renders it
+    /// (see `tick`); the window shows our stored frames, never Servo's
+    /// surface, so the swap isn't visible.
+    fn refresh_thumbnail(&mut self) {
+        let due = |t: &Tab| t.painted.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        let pick = self.tabs.iter().enumerate().find(|(i, t)| {
+            *i != self.active
+                && !t.start_page
+                && due(t)
+                && (t.frame.is_empty() || self.shared.dirty.borrow().contains(&t.webview.id()))
+        });
+        let Some((i, _)) = pick else { return };
+        let bg = self.tabs[i].webview.clone();
+        self.tabs[i].painted = Some(Instant::now());
+        self.shared.dirty.borrow_mut().remove(&bg.id());
+        self.tab().webview.hide();
+        bg.show();
+        self.capture = Some((bg.id(), Instant::now()));
+    }
+
+    /// Ends a thumbnail capture: the active tab is the visible one again.
+    fn end_capture(&mut self) {
+        if let Some((id, _)) = self.capture.take() {
+            if let Some(t) = self.tabs.iter().find(|t| t.webview.id() == id) {
+                t.webview.hide();
+            }
+        }
+        let tab = self.tab();
+        tab.webview.show();
+        self.shared.dirty.borrow_mut().insert(tab.webview.id());
+    }
+
+    /// The UI tells the engine when the tab overview is showing.
+    pub fn set_overview(&mut self, open: bool) {
+        self.overview = open;
+    }
+
     pub fn animating(&self) -> bool {
         let flinging = self.last_touch.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
-        self.webview.animating() || self.pending_resize.is_some() || !self.touches.is_empty() || flinging || self.loading()
+        self.tab().webview.animating()
+            || self.pending_resize.is_some()
+            || !self.touches.is_empty()
+            || flinging
+            || self.loading()
+            || self.capture.is_some()
+            || (self.overview && self.tabs.iter().enumerate().any(|(i, t)| i != self.active && !t.start_page && (t.frame.is_empty() || self.shared.dirty.borrow().contains(&t.webview.id()))))
     }
 
-    // --- page state --------------------------------------------------------
+    // --- tabs --------------------------------------------------------------
 
-    /// The current page URL (ignoring the engine's initial `about:blank`).
-    pub fn url(&self) -> Option<Url> {
-        self.shared.url.borrow().clone().filter(|u| u.scheme() != "about")
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
     }
 
+    pub fn active(&self) -> usize {
+        self.active
+    }
 
-    /// Display host, e.g. "servo.org".
-    pub fn host(&self) -> String {
-        match self.url() {
-            Some(u) => u.host_str().map(|h| h.trim_start_matches("www.").to_string()).unwrap_or_else(|| u.to_string()),
-            None => String::new(),
+    /// The tab on screen.
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    /// Opens a new tab (with `url`, or the start page) and switches to it.
+    pub fn new_tab(&mut self, url: Option<&str>) {
+        let url = url.and_then(to_url);
+        let Some(ctx) = self.shared.ctx.borrow().clone() else { return };
+        let mut builder = WebViewBuilder::new(&self.servo, ctx)
+            .delegate(self.delegate.clone())
+            .hidpi_scale_factor(Scale::new(self.scale));
+        if let Some(url) = &url {
+            builder = builder.url(url.clone());
+        }
+        let webview = builder.build();
+        self.tabs.push(Tab { webview, start_page: url.is_none(), frame: Vec::new(), painted: None });
+        self.activate(self.tabs.len() - 1);
+    }
+
+    /// Switches to tab `i`.
+    pub fn select(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.activate(i);
         }
     }
 
+    /// Closes tab `i`. Closing the last tab leaves a fresh start page.
+    pub fn close(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        if self.tabs.len() == 1 {
+            self.new_tab(None);
+        }
+        // Dropping the last handle to a WebView closes its page.
+        self.tabs.remove(i);
+        let next = if i < self.active {
+            self.active - 1
+        } else {
+            self.active.min(self.tabs.len() - 1)
+        };
+        self.activate(next);
+    }
+
+    /// Makes tab `i` the only visible, focused WebView.
+    fn activate(&mut self, i: usize) {
+        self.capture = None;
+        // Fingers on the old tab are cancelled rather than carried over.
+        if !self.touches.is_empty() {
+            if let Some(old) = self.tabs.get(self.active) {
+                for (f, p) in self.touches.drain() {
+                    old.webview.notify_input_event(InputEvent::Touch(TouchEvent::new(
+                        TouchEventType::Cancel,
+                        touch_id(f),
+                        WebViewPoint::Device(DevicePoint::new(p.x * self.scale, p.y * self.scale)),
+                        TouchPointerType::Touch,
+                    )));
+                }
+            }
+        }
+        for (j, tab) in self.tabs.iter().enumerate() {
+            if j != i {
+                tab.webview.set_focused(false);
+                tab.webview.hide();
+            }
+        }
+        self.active = i;
+        let tab = &self.tabs[i];
+        tab.webview.show();
+        tab.webview.set_focused(true);
+        self.shared.dirty.borrow_mut().insert(tab.webview.id());
+    }
+
+    // --- page state (active tab) ---------------------------------------------
+
+    pub fn url(&self) -> Option<Url> {
+        self.tab().url()
+    }
+
     pub fn loading(&self) -> bool {
-        matches!(self.shared.load.get(), Some(LoadStatus::Started | LoadStatus::HeadParsed))
+        self.tab().loading()
     }
 
     /// Rough load progress for the progress bar (None when idle).
     pub fn progress(&self) -> Option<f32> {
-        match self.shared.load.get() {
-            Some(LoadStatus::Started) => Some(0.25),
-            Some(LoadStatus::HeadParsed) => Some(0.7),
+        match self.tab().webview.load_status() {
+            LoadStatus::Started => Some(0.25),
+            LoadStatus::HeadParsed => Some(0.7),
             _ => None,
         }
     }
 
-
     pub fn can_go_forward(&self) -> bool {
-        self.webview.can_go_forward()
+        self.tab().webview.can_go_forward()
     }
 
-    // --- navigation --------------------------------------------------------
+    // --- navigation (active tab) ---------------------------------------------
 
     /// Loads what was typed in the address bar: a URL, a bare domain, or a
     /// search.
     pub fn open(&mut self, input: &str) {
         if let Some(url) = to_url(input) {
-            self.start_page = false;
-            self.webview.load(url);
+            let tab = self.tab_mut();
+            tab.start_page = false;
+            tab.webview.load(url);
         }
     }
 
     pub fn back(&mut self) -> bool {
-        if self.start_page {
+        let tab = self.tab_mut();
+        if tab.start_page {
             return false;
         }
-        if self.webview.can_go_back() {
-            self.webview.go_back(1);
+        if tab.webview.can_go_back() {
+            tab.webview.go_back(1);
         } else {
-            self.start_page = true;
+            tab.start_page = true;
         }
         true
     }
 
     pub fn forward(&mut self) {
-        if self.start_page && self.url().is_some() {
-            self.start_page = false;
-        } else if self.webview.can_go_forward() {
-            self.webview.go_forward(1);
+        let tab = self.tab_mut();
+        if tab.start_page && tab.url().is_some() {
+            tab.start_page = false;
+        } else if tab.webview.can_go_forward() {
+            tab.webview.go_forward(1);
         }
     }
 
     pub fn reload(&mut self) {
-        self.webview.reload();
+        self.tab().webview.reload();
     }
 
     pub fn show_start_page(&mut self) {
-        self.start_page = true;
+        self.tab_mut().start_page = true;
     }
 
     // --- input -------------------------------------------------------------
@@ -298,7 +493,9 @@ impl Browser {
     pub fn set_scale(&mut self, scale: f32) {
         if (scale - self.scale).abs() > f32::EPSILON {
             self.scale = scale;
-            self.webview.set_hidpi_scale_factor(Scale::new(scale));
+            for tab in &self.tabs {
+                tab.webview.set_hidpi_scale_factor(Scale::new(scale));
+            }
         }
     }
 
@@ -315,7 +512,6 @@ impl Browser {
     /// Diffs the current finger set into Servo touch down/move/up events.
     pub fn fingers(&mut self, fingers: Vec<(u64, Pt)>) {
         let point = |p: Pt| WebViewPoint::Device(DevicePoint::new(p.x * self.scale, p.y * self.scale));
-        let id = |f: u64| TouchId((f % i32::MAX as u64) as i32);
         let mut events = Vec::new();
         for (f, p) in &fingers {
             match self.touches.get(f) {
@@ -333,10 +529,11 @@ impl Browser {
         if self.touches.is_empty() {
             self.last_touch = Some(Instant::now());
         }
+        let webview = &self.tabs[self.active].webview;
         for (kind, f, p) in events {
-            self.webview.notify_input_event(InputEvent::Touch(TouchEvent::new(
+            webview.notify_input_event(InputEvent::Touch(TouchEvent::new(
                 kind,
-                id(f),
+                touch_id(f),
                 point(p),
                 TouchPointerType::Touch,
             )));
@@ -350,7 +547,7 @@ impl Browser {
             mouse::ScrollDelta::Pixels { x, y } => (x as f64, y as f64),
         };
         let point = WebViewPoint::Device(DevicePoint::new(pos.x * self.scale, pos.y * self.scale));
-        self.webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+        self.tab().webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
             WheelDelta { x, y, z: 0.0, mode: WheelMode::DeltaPixel },
             point,
         )));
@@ -397,10 +594,14 @@ impl Browser {
         if modifiers.logo() {
             mods |= Modifiers::META;
         }
-        self.webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new_without_event(
+        self.tab().webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new_without_event(
             state, servo_key, code, location, mods, false, false,
         )));
     }
+}
+
+fn touch_id(finger: u64) -> TouchId {
+    TouchId((finger % i32::MAX as u64) as i32)
 }
 
 fn named_key(n: ikey::Named) -> Key {

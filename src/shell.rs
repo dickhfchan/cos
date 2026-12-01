@@ -951,9 +951,14 @@ impl cosmic::Application for App {
             app.open_screen(&screen);
         }
         // COS_URL loads a page in the Browser at startup.
-        if let Ok(url) = std::env::var("COS_URL") {
-            app.browser.pending_url = Some(url);
+        // Several URLs separated by `|` open as tabs; COS_TABS=1 starts in
+        // the tab overview.
+        if let Ok(urls) = std::env::var("COS_URL") {
+            let mut urls = urls.split('|').map(str::to_string);
+            app.browser.pending_url = urls.next();
+            app.browser.pending_tabs = urls.collect();
         }
+        app.browser.tabs_open = std::env::var_os("COS_TABS").is_some();
         (app, task)
     }
 

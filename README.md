@@ -58,7 +58,15 @@ bookmarks toolbar. A favourites start page is shown when no page is open.
   does the scrolling, fling, pinch zoom and tap-to-click itself, and pages
   receive `touchstart`/`touchmove`. Trackpad scrolling and keyboard input for
   page text fields are forwarded too.
-- Swiping in from the left edge goes back in history. At the start page it
+- **Tabs:** the toolbar's tab button (it shows the count) opens a tab
+  overview: a grid of live page thumbnails with close buttons, **+** for a
+  new tab (which starts in the address bar), and **Done**. Links that open
+  a new window (`target=_blank`, `window.open`) open in a new tab. Every
+  tab is its own Servo WebView on one shared rendering context; only the
+  active one is shown, and background tabs are rendered for their
+  thumbnails while the overview is open.
+- Swiping in from the left edge goes back in history (or closes the tab
+  overview). At the start page it
   goes home like any app.
 - Type a URL, a bare domain (`servo.org`), or search terms (DuckDuckGo HTML).
 - Servo is a big dependency: the first build compiles SpiderMonkey and
@@ -116,7 +124,9 @@ Debug and launch options (environment variables):
 
 - `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
   opens a screen directly.
-- `COS_URL=servo.org` loads a page in the Browser at startup.
+- `COS_URL=servo.org` loads a page in the Browser at startup; separate
+  several with `|` to open them as tabs. `COS_TABS=1` starts in the tab
+  overview.
 - `COS_SHOT=/tmp/shot.png` (with `COS_SHOT_DELAY=secs`) saves the app's own
   rendering, even when the display is asleep.
 - `COS_DUMP_FRAME=/tmp/frame.png` saves each Servo frame.

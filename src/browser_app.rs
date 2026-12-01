@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use cosmic::app::Task;
 use cosmic::iced::font::Weight;
 use cosmic::iced::keyboard;
-use cosmic::iced::{Alignment, Color, Length, Size, Subscription, mouse};
+use cosmic::iced::{Alignment, Border, Color, Length, Size, Subscription, mouse};
 use cosmic::widget::{self, column, container, row, text_input};
 use cosmic::{Element, theme};
 
@@ -35,6 +35,11 @@ pub enum BrowserMsg {
     Forward,
     Reload,
     StartPage,
+    /// Show or hide the tab overview.
+    Tabs(bool),
+    NewTab,
+    SelectTab(usize),
+    CloseTab(usize),
 }
 
 static URL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("browser-url"));
@@ -65,6 +70,10 @@ pub struct BrowserState {
     pub viewport: Option<Size>,
     /// A URL to load once the engine exists.
     pub pending_url: Option<String>,
+    /// More URLs to open as extra tabs once the engine exists.
+    pub pending_tabs: Vec<String>,
+    /// The tab overview is showing.
+    pub tabs_open: bool,
 }
 
 impl App {
@@ -87,7 +96,7 @@ impl App {
         #[cfg(feature = "browser")]
         if let Some(b) = &self.browser.engine {
             let mut subs = vec![b.subscription().map(|()| Message::Browser(BrowserMsg::Wake))];
-            if self.browser_visible() && !self.browser.editing {
+            if self.browser_visible() && !self.browser.editing && !self.browser.tabs_open {
                 // Keys not used by a focused widget go to the page.
                 subs.push(cosmic::iced::event::listen_with(|event, status, _| match (event, status) {
                     (cosmic::iced::Event::Keyboard(k), cosmic::iced::event::Status::Ignored) => {
@@ -121,7 +130,16 @@ impl App {
             let viewport = self.browser.viewport.unwrap_or(Size::new(self.size.width, self.size.height - 200.0));
             let url = self.browser.pending_url.take();
             match crate::browser::Browser::new(viewport, self.browser.scale.unwrap_or(2.0), url.as_deref()) {
-                Ok(b) => self.browser.engine = Some(b),
+                Ok(mut b) => {
+                    let extra = std::mem::take(&mut self.browser.pending_tabs);
+                    if !extra.is_empty() {
+                        for url in &extra {
+                            b.new_tab(Some(url));
+                        }
+                        b.select(0);
+                    }
+                    self.browser.engine = Some(b);
+                }
                 Err(e) => self.browser.error = Some(e),
             }
         }
@@ -130,6 +148,10 @@ impl App {
 
     /// In-browser back for the edge-swipe gesture. False at the start page.
     pub fn browser_back(&mut self) -> bool {
+        if self.browser.tabs_open {
+            self.browser.tabs_open = false;
+            return true;
+        }
         #[cfg(feature = "browser")]
         if let Some(b) = &mut self.browser.engine {
             return b.back();
@@ -142,6 +164,7 @@ impl App {
         #[cfg(feature = "browser")]
         if self.browser_visible() {
             if let Some(b) = &mut self.browser.engine {
+                b.set_overview(self.browser.tabs_open);
                 b.tick();
             }
         }
@@ -158,6 +181,10 @@ impl App {
                 return self.browser_ensure();
             }
             BrowserMsg::UrlInput(s) => self.browser.url_input = s,
+            BrowserMsg::Tabs(on) => {
+                self.browser.tabs_open = on;
+                self.browser.editing = false;
+            }
             BrowserMsg::UrlEdit(on) => {
                 self.browser.editing = on;
                 if on {
@@ -186,25 +213,40 @@ impl App {
             }
             #[cfg(feature = "browser")]
             other => {
+                let overview = self.browser.tabs_open && self.current_app() == Some(AppKind::Browser);
                 let Some(b) = &mut self.browser.engine else { return Task::none() };
                 match other {
                     // Pump Servo whenever it asks, visible or not, so loads
                     // and timers keep progressing.
                     BrowserMsg::Wake => {
+                        b.set_overview(overview);
                         b.tick();
                     }
+                    BrowserMsg::NewTab => {
+                        b.new_tab(None);
+                        // Like Safari: a new tab starts in the address bar.
+                        self.browser.tabs_open = false;
+                        self.browser.editing = true;
+                        self.browser.url_input.clear();
+                        return text_input::focus(URL_ID.clone());
+                    }
+                    BrowserMsg::SelectTab(i) => {
+                        b.select(i);
+                        self.browser.tabs_open = false;
+                    }
+                    BrowserMsg::CloseTab(i) => b.close(i),
                     BrowserMsg::Fingers(f) => {
-                        if !b.start_page {
+                        if !b.tab().start_page {
                             b.fingers(f);
                         }
                     }
                     BrowserMsg::Wheel(delta, pos) => {
-                        if !b.start_page {
+                        if !b.tab().start_page {
                             b.wheel(delta, pos);
                         }
                     }
                     BrowserMsg::Key(k) => {
-                        if !b.start_page {
+                        if !b.tab().start_page {
                             b.key(&k);
                         }
                     }
@@ -239,7 +281,7 @@ impl App {
     fn browser_url(&self) -> Option<String> {
         #[cfg(feature = "browser")]
         if let Some(b) = &self.browser.engine {
-            if !b.start_page {
+            if !b.tab().start_page {
                 return b.url().map(|u| u.to_string());
             }
         }
@@ -258,19 +300,22 @@ struct PageInfo {
     can_back: bool,
     can_forward: bool,
     frame: Vec<(cosmic::iced::advanced::image::Handle, u32)>,
+    tab_count: usize,
 }
 
 fn page_info(app: &App) -> PageInfo {
     #[cfg(feature = "browser")]
     if let Some(b) = &app.browser.engine {
+        let tab = b.tab();
         return PageInfo {
-            start_page: b.start_page,
-            host: b.host(),
-            secure: b.url().is_some_and(|u| u.scheme() == "https"),
+            start_page: tab.start_page,
+            host: tab.host(),
+            secure: tab.url().is_some_and(|u| u.scheme() == "https"),
             progress: b.progress(),
-            can_back: !b.start_page,
-            can_forward: b.can_go_forward() || (b.start_page && b.url().is_some()),
-            frame: b.frame.clone(),
+            can_back: !tab.start_page,
+            can_forward: b.can_go_forward() || (tab.start_page && tab.url().is_some()),
+            frame: tab.frame.clone(),
+            tab_count: b.tabs().len(),
         };
     }
     let _ = app;
@@ -282,11 +327,15 @@ fn page_info(app: &App) -> PageInfo {
         can_back: false,
         can_forward: false,
         frame: Vec::new(),
+        tab_count: 0,
     }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let p = ios::palette(app);
+    if app.browser.tabs_open {
+        return tabs_view(app, p);
+    }
     let info = page_info(app);
 
     let content: Element<'_, Message> = if let Some(err) = &app.browser.error {
@@ -300,16 +349,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else if info.start_page || info.frame.is_empty() {
         start_page(app, &p, info.start_page)
     } else {
-        widget::Column::with_children(info.frame.iter().map(|(h, rows)| {
-            widget::image(h.clone())
-                .width(Length::Fill)
-                .height(Length::FillPortion((*rows).min(u16::MAX as u32) as u16))
-                .content_fit(cosmic::iced::ContentFit::Fill)
-                .into()
-        }))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        frame_view(&info.frame, Length::Fill, |rows| Length::FillPortion(rows.min(u16::MAX as u32) as u16))
     };
 
     // The page area reports its size to Servo and forwards fingers, wheel
@@ -455,7 +495,7 @@ fn bottom_bar<'a>(app: &'a App, p: &Palette, info: &PageInfo) -> Element<'a, Mes
         tool(icons::CHEVRON_FORWARD, info.can_forward, Message::Browser(BrowserMsg::Forward)),
         tool(icons::SHARE, false, Message::Browser(BrowserMsg::StartPage)),
         tool(icons::BOOK, !info.start_page, Message::Browser(BrowserMsg::StartPage)),
-        tool(icons::TABS, false, Message::Browser(BrowserMsg::StartPage)),
+        tabs_button(p, info.tab_count),
     ];
 
     let bar_bg = if p.dark { ios::hex(0x1c1c1e) } else { ios::hex(0xf7f7f9) };
@@ -466,4 +506,183 @@ fn bottom_bar<'a>(app: &'a App, p: &Palette, info: &PageInfo) -> Element<'a, Mes
             ..Default::default()
         }))
         .into()
+}
+
+/// A page frame (horizontal strips) as one image column.
+fn frame_view<'a>(
+    frame: &[(cosmic::iced::advanced::image::Handle, u32)],
+    width: Length,
+    strip_height: impl Fn(u32) -> Length,
+) -> Element<'a, Message> {
+    widget::Column::with_children(frame.iter().map(|(h, rows)| {
+        widget::image(h.clone())
+            .width(Length::Fill)
+            .height(strip_height(*rows))
+            .content_fit(cosmic::iced::ContentFit::Fill)
+            .into()
+    }))
+    .width(width)
+    .height(Length::Fill)
+    .into()
+}
+
+/// Toolbar button for the tab overview: a rounded square with the count.
+fn tabs_button<'a>(p: &Palette, count: usize) -> Element<'a, Message> {
+    let enabled = count > 0;
+    let c = if enabled { p.blue } else { p.tertiary };
+    let label = if count > 99 { ":D".to_string() } else { count.max(1).to_string() };
+    let badge = container(ios::t(label, 11.0, Weight::Bold, c))
+        .center(Length::Fixed(21.0))
+        .class(theme::Container::custom(move |_| container::Style {
+            border: Border { radius: 5.0.into(), width: 2.0, color: c },
+            ..Default::default()
+        }));
+    let b = ios::flat(
+        container(badge).center(Length::Fixed(44.0)),
+        Color::TRANSPARENT,
+        ios::alpha(p.label, 0.06),
+        22.0,
+        Message::Browser(BrowserMsg::Tabs(true)),
+    );
+    container(if enabled { b } else { b.on_press_maybe(None) }).center_x(Length::Fill).into()
+}
+
+/// Safari-style tab overview: a two-column grid of page thumbnails, each
+/// with a close button and title; "+" / "N Tabs" / "Done" along the bottom.
+#[cfg_attr(not(feature = "browser"), allow(unused_mut, unused_variables))]
+fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
+    struct Card {
+        title: String,
+        start_page: bool,
+        frame: Vec<(cosmic::iced::advanced::image::Handle, u32)>,
+        width_px: u32,
+    }
+    let mut cards: Vec<Card> = Vec::new();
+    let mut active = 0;
+    #[cfg(feature = "browser")]
+    if let Some(b) = &app.browser.engine {
+        active = b.active();
+        for tab in b.tabs() {
+            let width_px = tab.frame.first().map(|(h, _)| image_width(h)).unwrap_or(1);
+            cards.push(Card {
+                title: tab.title(),
+                start_page: tab.start_page || tab.frame.is_empty(),
+                frame: tab.frame.clone(),
+                width_px,
+            });
+        }
+    }
+    let count = cards.len();
+
+    let grid = widget::responsive(move |size| {
+        let gap = 16.0;
+        let cols = ((size.width - gap) / 190.0).floor().max(2.0);
+        let w = ((size.width - gap * (cols + 1.0)) / cols).floor();
+        let h = (w * 1.45).floor();
+        let items = cards.iter().enumerate().map(|(i, card)| {
+            let thumb: Element<'_, Message> = if card.start_page {
+                container(icons::icon(icons::COMPASS_OUTLINE, p.tertiary, 40.0))
+                    .center(Length::Fill)
+                    .class(ios::solid(if p.dark { ios::hex(0x2c2c2e) } else { Color::WHITE }, 0.0))
+                    .into()
+            } else {
+                // The top of the page at the card's width.
+                let k = (w - 6.0) / card.width_px as f32;
+                container(frame_view(&card.frame, Length::Fixed(w - 6.0), |rows| Length::Fixed(rows as f32 * k)))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .clip(true)
+                    .into()
+            };
+            let selected = i == active;
+            let ring = p.blue;
+            // The selection ring sits in a 3px frame around the page, since
+            // a container's border is drawn under its content.
+            let page = container(container(thumb).width(Length::Fill).height(Length::Fill).clip(true))
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(h))
+                .padding(3)
+                .class(theme::Container::custom(move |_| container::Style {
+                    border: Border {
+                        radius: 14.0.into(),
+                        width: if selected { 3.0 } else { 0.0 },
+                        color: ring,
+                    },
+                    ..Default::default()
+                }));
+            let page = ios::flat(page, Color::TRANSPARENT, Color::TRANSPARENT, 12.0, Message::Browser(BrowserMsg::SelectTab(i)))
+                .padding(0);
+            let close = ios::flat(
+                container(icons::icon(icons::CLOSE, Color::WHITE, 13.0)).center(Length::Fixed(24.0)),
+                Color::from_rgba(0.0, 0.0, 0.0, 0.55),
+                Color::from_rgba(0.0, 0.0, 0.0, 0.75),
+                12.0,
+                Message::Browser(BrowserMsg::CloseTab(i)),
+            )
+            .padding(0);
+            let card_el = cosmic::iced::widget::stack![
+                page,
+                container(close).width(Length::Fixed(w)).align_right(Length::Fixed(w)).padding(10),
+            ];
+            let mut title = card.title.clone();
+            if title.chars().count() > 22 {
+                title = title.chars().take(21).collect::<String>() + "…";
+            }
+            column![
+                card_el,
+                container(ios::t(title, 13.0, Weight::Medium, p.label)).center_x(Length::Fixed(w)),
+            ]
+            .spacing(6)
+            .into()
+        });
+        widget::scrollable(
+            container(widget::flex_row(items.collect()).row_spacing(18).column_spacing(gap as u16))
+                .padding([gap, gap]),
+        )
+        .height(Length::Fill)
+        .into()
+    });
+
+    let plus = ios::flat(
+        container(icons::icon(icons::PLUS, p.blue, 26.0)).center(Length::Fixed(44.0)),
+        Color::TRANSPARENT,
+        ios::alpha(p.label, 0.06),
+        22.0,
+        Message::Browser(BrowserMsg::NewTab),
+    );
+    let label = if count == 1 { "1 Tab".to_string() } else { format!("{count} Tabs") };
+    let bar = row![
+        container(plus).width(Length::Fixed(80.0)),
+        container(ios::t(label, 16.0, Weight::Semibold, p.label)).center_x(Length::Fill),
+        container(ios::flat(
+            container(ios::t("Done", 17.0, Weight::Semibold, p.blue)).padding([6, 4]),
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            8.0,
+            Message::Browser(BrowserMsg::Tabs(false)),
+        ))
+        .width(Length::Fixed(80.0))
+        .align_right(Length::Fixed(80.0)),
+    ]
+    .align_y(Alignment::Center)
+    .padding([8, 12, 14, 12]);
+
+    let bg = if p.dark { ios::hex(0x000000) } else { ios::hex(0xdcdce1) };
+    let bar_bg = if p.dark { ios::hex(0x1c1c1e) } else { ios::hex(0xf7f7f9) };
+    container(column![
+        grid,
+        container(bar).width(Length::Fill).class(ios::solid(bar_bg, 0.0)),
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .class(ios::solid(bg, 0.0))
+    .into()
+}
+
+#[cfg(feature = "browser")]
+fn image_width(h: &cosmic::iced::advanced::image::Handle) -> u32 {
+    match h {
+        cosmic::iced::advanced::image::Handle::Rgba { width, .. } => *width,
+        _ => 1,
+    }
 }

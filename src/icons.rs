@@ -248,5 +248,5 @@ pub const RELOAD: &str = r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2
 pub const CHEVRON_FORWARD: &str = r#"<path d="M9.5 5.5L16 12l-6.5 6.5"/>"#;
 pub const SHARE: &str = r#"<path d="M12 3.5v11M8 7.2l4-3.7 4 3.7M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/>"#;
 pub const BOOK: &str = r#"<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13"/>"#;
-pub const TABS: &str = r#"<rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M7.5 4.5h10a2.5 2.5 0 0 1 2.5 2.5v10"/>"#;
+pub const PLUS: &str = r#"<path d="M12 5v14M5 12h14"/>"#;
 pub const COMPASS_OUTLINE: &str = r#"<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>"#;
