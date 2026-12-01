@@ -23,8 +23,17 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 5] =
-    [AppKind::Photos, AppKind::TouchLab, AppKind::Calculator, AppKind::Clock, AppKind::Store];
+pub const DEFAULT_HOME: [AppKind; 9] = [
+    AppKind::Calendar,
+    AppKind::Photos,
+    AppKind::Clock,
+    AppKind::Contacts,
+    AppKind::Files,
+    AppKind::Terminal,
+    AppKind::Calculator,
+    AppKind::TouchLab,
+    AppKind::Store,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StoreTab {
@@ -90,6 +99,26 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
         AppKind::Terminal => ("A shell in your pocket", "Developer Tools", "A small terminal for quick commands."),
         AppKind::Settings => ("Appearance and layout", "Utilities", "Theme, accent colour, layout and system toggles."),
         AppKind::Store => ("Find apps", "Utilities", "Browse, install and remove apps."),
+        AppKind::Phone => (
+            "Calls, recents and favourites",
+            "Social",
+            "A keypad, recent calls, favourites and your contacts. There's no cellular modem here, so calls are simulated, but they're kept in Recents.",
+        ),
+        AppKind::Messages => (
+            "Conversations with your contacts",
+            "Social",
+            "Threads with message bubbles. Messages are kept on this device; there's no messaging service to send them through.",
+        ),
+        AppKind::Contacts => (
+            "Everyone you know",
+            "Productivity",
+            "An A–Z list with search, contact cards with call and message buttons, favourites, and adding and deleting contacts.",
+        ),
+        AppKind::Calendar => (
+            "Your days at a glance",
+            "Productivity",
+            "A month view with an agenda for each day. Add events with a time or all-day; today's events show in the home-screen widget.",
+        ),
     }
 }
 
@@ -102,6 +131,10 @@ fn catalog() -> Vec<AppKind> {
             AppKind::TouchLab,
             AppKind::Calculator,
             AppKind::Clock,
+            AppKind::Contacts,
+            AppKind::Calendar,
+            AppKind::Phone,
+            AppKind::Messages,
             AppKind::Browser,
             AppKind::Files,
             AppKind::Terminal,
@@ -123,10 +156,14 @@ pub fn load_installed() -> Vec<AppKind> {
     let saved = save_path().and_then(|p| std::fs::read_to_string(p).ok());
     match saved {
         Some(s) => {
-            let mut apps: Vec<AppKind> = s.lines().filter_map(|l| AppKind::from_id(l.trim())).collect();
-            // The store itself can't be removed.
-            if !apps.contains(&AppKind::Store) {
-                apps.push(AppKind::Store);
+            let mut apps: Vec<AppKind> =
+                s.lines().filter_map(|l| AppKind::from_id(l.trim())).filter(|k| !AppKind::DOCK.contains(k)).collect();
+            // Apps that can't be removed are always there (also covers apps
+            // that moved out of the dock).
+            for k in AppKind::ALL {
+                if !k.removable() && !AppKind::DOCK.contains(&k) && !apps.contains(&k) {
+                    apps.push(k);
+                }
             }
             apps
         }

@@ -78,6 +78,28 @@ bookmarks toolbar. A favourites start page is shown when no page is open.
   `cargo run --no-default-features`; the Browser then explains how to enable
   it.
 
+## Phone, Contacts, Messages and Calendar
+
+Phone and Messages sit in the dock, as on iOS; Contacts and Calendar are on
+the home screen.
+
+- **Phone:** Favourites, Recents, Contacts and Keypad tabs. The keypad
+  shows the matching contact as you dial. There's no cellular modem, so a
+  call is a simulated call screen (mute / keypad / speaker / end) that's
+  logged in Recents.
+- **Contacts:** an A–Z list with search, contact cards with message, call
+  and favourite buttons, and adding and deleting contacts.
+- **Messages:** conversations with bubbles and timestamps, and composing to
+  a contact or number. Messages are kept on the device; there's no service
+  to send them through, so nothing arrives.
+- **Calendar:** a month grid with dots on days with events, an agenda for
+  the selected day, adding events (type a time like `14:30` or `2pm`, or
+  leave it empty for all-day) and deleting them. The home-screen Calendar
+  widget shows today's next events and opens the app.
+- Data is saved in `~/.config/cos-mobile/` (`contacts.tsv`, `calls.tsv`,
+  `messages.tsv`, `events.tsv`). On first run they start with a few
+  fictional examples (555-01xx numbers).
+
 ## Store
 
 The **Store** app (home screen) installs and removes apps, in the iOS
@@ -87,9 +109,9 @@ ring → OPEN buttons.
 - **Web apps** (Wikipedia, Hacker News, Lobsters, Servo Blog, MDN, Rust
   Docs, OpenStreetMap, Weather) get their own icon and open their site in
   the Browser, switching to their tab if it's already open.
-- **Optional built-in apps** (Photos, Touch Lab, Calculator, Clock) can be
-  removed from their app page and reinstalled. The dock apps, Settings and
-  the Store stay.
+- **Optional built-in apps** (Photos, Touch Lab, Calculator, Clock,
+  Contacts, Calendar) can be removed from their app page and reinstalled.
+  The dock apps, Files, Terminal and the Store stay.
 - Installed apps go on the home screen (up to three rows; the gestures
   card makes room), in the App Library (a Web Apps folder and Recently
   Added) and in the desktop launcher. The list is saved in
@@ -137,6 +159,8 @@ natively with per-finger ids.
 | `src/desktop.rs` | Desktop layout: panel, tiled windows, dock, launcher, quick-settings popover |
 | `src/browser.rs` | Servo engine bridge: offscreen rendering and readback, touch/wheel/keyboard → Servo input, navigation, address-bar parsing |
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
+| `src/pim.rs` | Contacts, calls, messages and events: storage, state and updates |
+| `src/pim_view.rs` | The Phone, Contacts, Messages and Calendar screens |
 | `src/store.rs` | The Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |

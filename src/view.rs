@@ -274,12 +274,40 @@ fn widget_label<'a>(s: &'a str) -> Element<'a, Message> {
 
 fn calendar_widget(app: &App, size: f32) -> Element<'_, Message> {
     let p = Palette::new(false);
-    container(
+    // Today's next events from the Calendar app.
+    let now = app.now.time();
+    let events: Vec<_> = app
+        .pim
+        .data
+        .events_on(app.now.date_naive())
+        .into_iter()
+        .filter(|(_, e)| e.time.is_none_or(|t| t >= now - chrono::Duration::hours(1)))
+        .take(2)
+        .collect();
+    let any_today = !app.pim.data.events_on(app.now.date_naive()).is_empty();
+    let agenda: Element<'_, Message> = if events.is_empty() {
+        t(if any_today { "No more events today" } else { "No events today" }, 13.0, Weight::Normal, p.secondary)
+    } else {
+        events
+            .into_iter()
+            .fold(column![].spacing(4), |c, (_, e)| {
+                let when = e.time.map(|t| t.format("%H:%M").to_string()).unwrap_or_else(|| "all-day".into());
+                c.push(
+                    row![
+                        container(widget::space::vertical()).width(Length::Fixed(3.0)).height(Length::Fixed(28.0)).class(fill(p.red, 1.5)),
+                        column![t(e.title.clone(), 12.0, Weight::Semibold, p.label), t(when, 11.0, Weight::Normal, p.secondary)],
+                    ]
+                    .spacing(6),
+                )
+            })
+            .into()
+    };
+    let card = container(
         column![
             t(app.now.format("%A").to_string().to_uppercase(), 12.0, Weight::Semibold, p.red),
-            t(app.now.format("%-d").to_string(), 46.0, Weight::Light, p.label),
+            t(app.now.format("%-d").to_string(), 40.0, Weight::Light, p.label),
             widget::space::vertical(),
-            t("No events today", 13.0, Weight::Normal, p.secondary),
+            agenda,
         ]
         .spacing(0),
     )
@@ -291,8 +319,12 @@ fn calendar_widget(app: &App, size: f32) -> Element<'_, Message> {
         border: Border { radius: 22.0.into(), ..Default::default() },
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.25), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
         ..Default::default()
-    }))
-    .into()
+    }));
+    button::custom(card)
+        .class(theme::Button::Transparent)
+        .padding(0)
+        .on_press(Message::Launch(AppKind::Calendar))
+        .into()
 }
 
 fn clock_widget(app: &App, size: f32) -> Element<'_, Message> {
@@ -398,13 +430,13 @@ fn page_library(app: &App) -> Element<'_, Message> {
     column![
         search,
         row![
+            folder("Social", &[AppKind::Phone, AppKind::Messages, AppKind::Contacts, AppKind::Calendar]),
             folder("Utilities", &[AppKind::Browser, AppKind::Files, AppKind::Calculator, AppKind::Terminal, AppKind::Clock]),
-            folder("Creativity", &[AppKind::Photos, AppKind::TouchLab]),
         ]
         .spacing(g.sp),
         row![
             if web.is_empty() {
-                folder("System", &[AppKind::Settings, AppKind::Store])
+                folder("Creativity", &[AppKind::Photos, AppKind::TouchLab, AppKind::Settings, AppKind::Store])
             } else {
                 folder("Web Apps", &web)
             },
@@ -490,7 +522,8 @@ fn dark_app(kind: AppKind) -> bool {
 /// corner radius in unscaled pixels (for zoom animations and cards).
 pub fn app_screen(app: &App, kind: AppKind, radius: f32) -> Element<'_, Message> {
     let p = ios::palette(app);
-    let dark = dark_app(kind);
+    // The in-call screen is dark whatever the theme.
+    let dark = dark_app(kind) || (kind == AppKind::Phone && app.pim.call.is_some());
     let fg = if dark { WHITE } else { p.label };
     let bg = if dark {
         Color::BLACK

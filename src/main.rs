@@ -11,6 +11,8 @@ mod icons;
 mod ios;
 mod shell;
 mod store;
+mod pim;
+mod pim_view;
 mod touch;
 mod view;
 mod widgets;

@@ -174,6 +174,22 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Browser => compass(),
         AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
+        // The 24px glyphs from the apps, scaled up and filled white.
+        AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
+        AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
+        AppKind::Contacts => r##"<circle cx="50" cy="39" r="14" fill="#fff"/><path d="M24 78c2-15 13-22 26-22s24 7 26 22z" fill="#fff"/>"##.into(),
+        AppKind::Calendar => {
+            // A page with a red header and a month of dots, today in red.
+            let mut s = String::from(r##"<rect x="21" y="22" width="58" height="56" rx="9" fill="#fff" stroke="#d1d1d6" stroke-width="2"/><path d="M21 31a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v7H21z" fill="#ff3b30"/>"##);
+            for r in 0..4 {
+                for c in 0..5 {
+                    let (x, y) = (31.0 + c as f32 * 9.5, 47.0 + r as f32 * 8.5);
+                    let fill = if (r, c) == (2, 3) { "#ff3b30" } else { "#8e8e93" };
+                    s.push_str(&format!(r##"<circle cx="{x}" cy="{y}" r="2.6" fill="{fill}"/>"##));
+                }
+            }
+            s
+        }
     }
 }
 

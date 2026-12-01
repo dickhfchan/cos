@@ -138,6 +138,7 @@ pub enum Message {
     // Browser (Servo)
     Browser(crate::browser_app::BrowserMsg),
     Store(crate::store::StoreMsg),
+    Pim(crate::pim::PimMsg),
     /// Debug: a rendered screenshot of the window (COS_SHOT).
     Shot(cosmic::iced::window::Screenshot),
     // iOS extras
@@ -232,6 +233,8 @@ pub struct App {
     shot_taken: bool,
     pub browser: crate::browser_app::BrowserState,
     pub store: crate::store::StoreState,
+    /// Phone, Contacts, Messages and Calendar data and UI state.
+    pub pim: crate::pim::Pim,
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
@@ -565,6 +568,9 @@ impl App {
             return;
         }
         if self.current_app() == Some(AppKind::Store) && self.store_back() {
+            return;
+        }
+        if self.pim_back(self.current_app()) {
             return;
         }
         if !self.apps.back(self.current_app()) {
@@ -939,6 +945,7 @@ impl cosmic::Application for App {
             shot_taken: false,
             browser: Default::default(),
             store: Default::default(),
+            pim: crate::pim::Pim::new(),
             installed: crate::store::load_installed(),
             last_frame: None,
         };
@@ -1111,6 +1118,7 @@ impl App {
             }
             Message::Browser(m) => return self.browser_update(m),
             Message::Store(m) => self.store_update(m),
+            Message::Pim(m) => return self.pim_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {
                     save_png(&path, shot.size.width, shot.size.height, &shot.rgba);
