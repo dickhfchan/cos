@@ -1,0 +1,950 @@
+//! The phone shell: a `cosmic::Application` whose whole window is one
+//! multi-touch surface. State, messages and the gesture → shell mapping
+//! live here; drawing is in `view.rs`, built-in apps in `apps.rs`.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use cosmic::app::Task;
+use cosmic::cosmic_theme::{ThemeBuilder, palette::Srgb};
+use cosmic::iced::{Size, Subscription};
+use cosmic::{Core, Element, executor};
+
+use crate::apps::{AppKind, Apps, CalcKey};
+use crate::gesture::{Edge, Gesture, Phase, Pt};
+use crate::touch::Accept;
+
+pub const STATUS_H: f32 = 34.0;
+pub const INDICATOR_H: f32 = 22.0;
+
+pub const ACCENTS: [(&str, (f32, f32, f32)); 6] = [
+    ("Teal", (0.39, 0.82, 0.87)),
+    ("Blue", (0.40, 0.62, 0.98)),
+    ("Purple", (0.70, 0.55, 0.97)),
+    ("Pink", (0.95, 0.50, 0.68)),
+    ("Orange", (0.98, 0.64, 0.30)),
+    ("Green", (0.55, 0.83, 0.45)),
+];
+
+/// A value that eases toward a target each frame.
+#[derive(Debug, Clone, Copy)]
+pub struct Anim {
+    pub v: f32,
+    pub target: f32,
+}
+
+impl Anim {
+    pub const fn at(v: f32) -> Self {
+        Self { v, target: v }
+    }
+    pub fn set(&mut self, v: f32) {
+        self.v = v;
+        self.target = v;
+    }
+    pub fn to(&mut self, t: f32) {
+        self.target = t;
+    }
+    pub fn moving(&self) -> bool {
+        (self.v - self.target).abs() > 1e-4
+    }
+    fn step(&mut self, dt: f32) {
+        let k = 1.0 - (-dt * 14.0).exp();
+        self.v += (self.target - self.v) * k;
+        if (self.target - self.v).abs() < 0.001 {
+            self.v = self.target;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Lock,
+    Sheet,
+    Panel,
+    Switcher,
+    App,
+    Home,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    H,
+    V,
+}
+
+/// Which layout to use. `Auto` picks desktop when the shell is on a
+/// different (external) display than it started on, or the window is large.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutPref {
+    Auto,
+    Phone,
+    Desktop,
+}
+
+/// Window size below which `Auto` stays on the phone layout.
+pub const DESKTOP_MIN: Size = Size::new(900.0, 560.0);
+pub const DESKTOP_DEFAULT: Size = Size::new(1280.0, 800.0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Qs {
+    Wifi,
+    Bluetooth,
+    Airplane,
+    Dark,
+    Touches,
+    Dnd,
+    Desktop,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Gesture(Gesture),
+    Frame(Instant),
+    Tick,
+    Resized(Size),
+    Launch(AppKind),
+    Back,
+    Lock,
+    ClosePanel,
+    // Display / layout
+    Monitor(Option<Size>),
+    SetLayout(LayoutPref),
+    // Desktop layout
+    Focus(usize),
+    CloseApp(usize),
+    BackIn(usize),
+    ToggleLauncher,
+    ToggleQs,
+    Toggle(Qs),
+    Brightness(f32),
+    Volume(f32),
+    Accent(usize),
+    ClearNotifications,
+    DismissSheet,
+    NextWallpaper,
+    // Built-in apps
+    LabFingers(Vec<(u64, Pt)>),
+    LabGesture(Gesture),
+    LabClear,
+    PhotoGesture(Gesture),
+    PhotoNext,
+    FilesOpen(usize),
+    TermInput(String),
+    TermSubmit,
+    Calc(CalcKey),
+    StopwatchToggle,
+    StopwatchReset,
+}
+
+pub struct App {
+    pub core: Core,
+    pub size: Size,
+    pub now: chrono::DateTime<chrono::Local>,
+
+    // Running apps; `current` is the foreground one (if `app_t` > 0.5).
+    pub running: Vec<AppKind>,
+    pub current: Option<usize>,
+    pub apps: Apps,
+
+    // Animated shell state (0 = hidden, 1 = shown unless noted).
+    pub locked: bool,
+    pub lock_t: Anim,
+    pub app_t: Anim,
+    pub page_t: Anim, // home page index (0..PAGES-1)
+    pub panel_t: Anim,
+    pub switcher_t: Anim,
+    pub sw_scroll: Anim, // card index at screen centre
+    pub home_scale: Anim,
+    pub sheet: bool,
+
+    // In-flight gesture bookkeeping.
+    pub home_axis: Option<Axis>,
+    pub page_base: f32,
+    pub home_drag_x: f32,
+    pub home_paused: bool,
+    pub panel_dragging: bool,
+    pub back: Option<(Edge, f32, f32)>, // edge, amount, y
+    pub swipe3: f32,
+    pub sw_axis: Option<Axis>,
+    pub sw_base: f32,
+    pub sw_card: Option<usize>,
+    pub sw_dismiss: f32,
+
+    // Settings / quick settings.
+    pub dark: bool,
+    pub accent: usize,
+    pub show_touches: bool,
+    pub wifi: bool,
+    pub bluetooth: bool,
+    pub airplane: bool,
+    pub dnd: bool,
+    pub brightness: f32,
+    pub volume: f32,
+    pub wallpaper: usize,
+    pub notifications: Vec<(String, String)>,
+
+    // Display / layout.
+    pub layout_pref: LayoutPref,
+    pub monitor: Option<Size>,
+    pub home_monitor: Option<Size>,
+    pub docked: bool,
+    phone_size: Size,
+    pub launcher: bool,
+    pub qs_open: bool,
+    pending_layout: bool,
+
+    last_frame: Option<Instant>,
+}
+
+pub const PAGES: usize = 2;
+
+impl App {
+    pub fn mode(&self) -> Mode {
+        if self.locked {
+            Mode::Lock
+        } else if self.sheet {
+            Mode::Sheet
+        } else if self.panel_t.target > 0.5 || self.panel_dragging {
+            Mode::Panel
+        } else if self.switcher_t.target > 0.5 {
+            Mode::Switcher
+        } else if self.current.is_some() && self.app_t.target > 0.5 {
+            Mode::App
+        } else {
+            Mode::Home
+        }
+    }
+
+    /// Whether the desktop (convergent) layout is active.
+    pub fn desktop(&self) -> bool {
+        match self.layout_pref {
+            LayoutPref::Phone => false,
+            LayoutPref::Desktop => true,
+            LayoutPref::Auto => {
+                self.docked || (self.size.width >= DESKTOP_MIN.width && self.size.height >= DESKTOP_MIN.height)
+            }
+        }
+    }
+
+    fn window_task(&self, f: impl FnOnce(cosmic::iced::window::Id) -> Task<Message>) -> Task<Message> {
+        self.core.main_window_id().map(f).unwrap_or_else(Task::none)
+    }
+
+    pub fn set_layout(&mut self, pref: LayoutPref) -> Task<Message> {
+        use cosmic::iced::window;
+        self.layout_pref = pref;
+        match pref {
+            LayoutPref::Desktop if self.size.width < DESKTOP_MIN.width || self.size.height < DESKTOP_MIN.height => {
+                self.phone_size = self.size;
+                self.window_task(|id| window::resize(id, DESKTOP_DEFAULT))
+            }
+            LayoutPref::Phone if self.size.width > crate::PHONE_W * 1.5 => {
+                let size = Size::new(crate::PHONE_W, crate::PHONE_H);
+                self.window_task(|id| Task::batch([window::maximize(id, false), window::resize(id, size)]))
+            }
+            LayoutPref::Auto => {
+                self.docked = self.monitor.is_some() && self.monitor != self.home_monitor;
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// A display report for the window's current monitor. Moving onto a
+    /// different display than the one we started on counts as "plugged into
+    /// an external screen" and docks into the desktop layout; moving back
+    /// undocks.
+    fn on_monitor(&mut self, m: Option<Size>) -> Task<Message> {
+        use cosmic::iced::window;
+        let Some(m) = m else { return Task::none() };
+        if self.home_monitor.is_none() {
+            self.home_monitor = Some(m);
+        }
+        if self.monitor == Some(m) {
+            return Task::none();
+        }
+        self.monitor = Some(m);
+        if self.layout_pref != LayoutPref::Auto {
+            return Task::none();
+        }
+        let external = Some(m) != self.home_monitor;
+        if external && !self.docked {
+            self.docked = true;
+            self.phone_size = self.size;
+            self.notify(
+                "Display connected",
+                &format!("{:.0}×{:.0} — switched to the desktop layout", m.width, m.height),
+            );
+            self.window_task(|id| window::maximize(id, true))
+        } else if !external && self.docked {
+            self.docked = false;
+            self.notify("Display disconnected", "Back to the phone layout");
+            let size = self.phone_size;
+            self.window_task(|id| Task::batch([window::maximize(id, false), window::resize(id, size)]))
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Carry state across a phone ⇄ desktop switch.
+    fn on_form_factor_change(&mut self, desktop: bool) {
+        self.panel_t.set(0.0);
+        self.switcher_t.set(0.0);
+        self.sheet = false;
+        self.launcher = false;
+        self.qs_open = false;
+        self.back = None;
+        self.swipe3 = 0.0;
+        self.home_scale.set(1.0);
+        if desktop {
+            // Every running app becomes a tiled window; keep focus.
+            if self.current.is_none() && !self.running.is_empty() {
+                self.current = Some(self.running.len() - 1);
+            }
+        } else if self.app_t.target < 0.5 {
+            // Phone: show home unless an app was in the foreground.
+            self.app_t.set(0.0);
+        } else {
+            self.app_t.set(1.0);
+        }
+    }
+
+    pub fn current_app(&self) -> Option<AppKind> {
+        self.current.and_then(|i| self.running.get(i).copied())
+    }
+
+    pub fn panel_h(&self) -> f32 {
+        (self.size.height * 0.86).min(720.0)
+    }
+
+    /// Which gestures the root surface should recognize right now.
+    pub fn accept(&self) -> Accept {
+        let none = Accept::NONE;
+        if self.desktop() && !self.locked {
+            // Desktop: windows get all touches; only three-finger swipes
+            // are reserved (←→ focus windows, ↑ launcher, ↓ close it).
+            return Accept { pan3: true, ..none };
+        }
+        match self.mode() {
+            Mode::Lock => Accept { pan1: true, edges: true, ..none },
+            Mode::Sheet => none,
+            Mode::Panel => Accept {
+                edges: true,
+                pan1: true,
+                pan1_zone: Some(cosmic::iced::Rectangle::new(
+                    cosmic::iced::Point::new(0.0, self.panel_h() * self.panel_t.v - 56.0),
+                    Size::new(self.size.width, self.size.height),
+                )),
+                ..none
+            },
+            Mode::Switcher => Accept { pan1: true, taps: true, edges: true, ..none },
+            Mode::App => {
+                let owns_touch = matches!(self.current_app(), Some(AppKind::TouchLab | AppKind::Photos));
+                Accept { edges: true, pan3: !owns_touch, ..none }
+            }
+            Mode::Home => Accept {
+                edges: true,
+                pan1: true,
+                pinch: true,
+                pan3: true,
+                long_press: true,
+                ..none
+            },
+        }
+    }
+
+    fn animating(&self) -> bool {
+        [
+            self.lock_t,
+            self.app_t,
+            self.page_t,
+            self.panel_t,
+            self.switcher_t,
+            self.sw_scroll,
+            self.home_scale,
+        ]
+        .iter()
+        .any(Anim::moving)
+    }
+
+    pub fn theme(&self) -> cosmic::Theme {
+        let (r, g, b) = ACCENTS[self.accent].1;
+        let builder = if self.dark { ThemeBuilder::dark() } else { ThemeBuilder::light() };
+        cosmic::Theme::custom(Arc::new(builder.accent(Srgb::new(r, g, b)).build()))
+    }
+
+    fn apply_theme(&self) -> Task<Message> {
+        cosmic::command::set_theme(self.theme())
+    }
+
+    pub fn notify(&mut self, title: &str, body: &str) {
+        if !self.dnd {
+            self.notifications.insert(0, (title.into(), body.into()));
+            self.notifications.truncate(6);
+        }
+    }
+
+    // --- navigation -------------------------------------------------------
+
+    pub fn launch(&mut self, kind: AppKind) {
+        let idx = match self.running.iter().position(|k| *k == kind) {
+            Some(i) => i,
+            None => {
+                self.running.push(kind);
+                self.running.len() - 1
+            }
+        };
+        self.current = Some(idx);
+        if self.app_t.v < 0.3 {
+            self.app_t.set(0.3);
+        }
+        self.app_t.to(1.0);
+        self.switcher_t.to(0.0);
+        self.home_drag_x = 0.0;
+    }
+
+    pub fn go_home(&mut self) {
+        self.app_t.to(0.0);
+        self.switcher_t.to(0.0);
+        self.panel_t.to(0.0);
+        self.home_drag_x = 0.0;
+    }
+
+    fn open_switcher(&mut self) {
+        if self.running.is_empty() {
+            self.go_home();
+            return;
+        }
+        let i = self.current.unwrap_or(self.running.len() - 1);
+        self.sw_scroll.set(i as f32);
+        self.switcher_t.to(1.0);
+        self.app_t.to(0.0);
+        self.home_drag_x = 0.0;
+    }
+
+    fn close_app(&mut self, idx: usize) {
+        if idx >= self.running.len() {
+            return;
+        }
+        self.running.remove(idx);
+        self.current = match self.current {
+            Some(c) if c == idx => None,
+            Some(c) if c > idx => Some(c - 1),
+            c => c,
+        };
+        let max = self.running.len().saturating_sub(1) as f32;
+        self.sw_scroll.to(self.sw_scroll.target.min(max));
+        if self.running.is_empty() {
+            self.switcher_t.to(0.0);
+            self.app_t.set(0.0);
+        }
+    }
+
+    fn back(&mut self) {
+        if !self.apps.back(self.current_app()) {
+            self.go_home();
+        }
+    }
+
+    pub fn card_geometry(&self) -> (f32, f32, f32) {
+        let cw = self.size.width * 0.64;
+        let ch = self.size.height * 0.64;
+        (cw, ch, 18.0)
+    }
+
+    fn card_at(&self, p: Pt) -> Option<usize> {
+        let (cw, ch, gap) = self.card_geometry();
+        let top = (self.size.height - ch) / 2.0;
+        (0..self.running.len()).find(|&i| {
+            let cx = self.size.width / 2.0 + (i as f32 - self.sw_scroll.v) * (cw + gap);
+            (p.x - cx).abs() <= cw / 2.0 && p.y >= top - 30.0 && p.y <= top + ch
+        })
+    }
+
+    // --- gestures ---------------------------------------------------------
+
+    fn panel_drag(&mut self, phase: Phase, base: f32, dy: f32, vy: f32) {
+        let ph = self.panel_h();
+        let v = (base + dy / ph).clamp(0.0, 1.0);
+        if phase.is_final() {
+            self.panel_dragging = false;
+            let open = if vy > 450.0 {
+                true
+            } else if vy < -450.0 {
+                false
+            } else {
+                v > 0.5
+            };
+            self.panel_t.to(if open && phase == Phase::Ended { 1.0 } else { 0.0 });
+        } else {
+            self.panel_dragging = true;
+            self.panel_t.set(v);
+        }
+    }
+
+    fn on_gesture(&mut self, g: Gesture) -> Task<Message> {
+        let (w, h) = (self.size.width, self.size.height);
+        let mode = self.mode();
+        if self.desktop() && !self.locked {
+            if let Gesture::Pan { fingers: 3, phase: Phase::Ended, translation: t, .. } = g {
+                let n = self.running.len();
+                if t.y.abs() > t.x.abs() {
+                    self.launcher = t.y < -60.0;
+                } else if n > 0 && t.x.abs() > 70.0 {
+                    let c = self.current.unwrap_or(0);
+                    self.current = Some(if t.x < 0.0 { (c + 1) % n } else { (c + n - 1) % n });
+                }
+            }
+            return Task::none();
+        }
+        match (mode, g) {
+            // Lock screen: swipe up anywhere.
+            (
+                Mode::Lock,
+                Gesture::Pan { phase, translation, velocity, .. }
+                | Gesture::EdgeSwipe { phase, translation, velocity, .. },
+            ) => {
+                let up = (-translation.y).max(0.0);
+                if phase.is_final() {
+                    if phase == Phase::Ended && (up > h * 0.22 || velocity.y < -700.0) {
+                        self.locked = false;
+                        self.lock_t.to(0.0);
+                    } else {
+                        self.lock_t.to(1.0);
+                    }
+                } else {
+                    self.lock_t.set(1.0 - up / h);
+                }
+            }
+
+            // Pull down from the top edge: quick settings.
+            (_, Gesture::EdgeSwipe { edge: Edge::Top, phase, translation, velocity, .. }) => {
+                // Ignore when the panel is already fully open.
+                if !(mode == Mode::Panel && !self.panel_dragging) {
+                    self.panel_drag(phase, 0.0, translation.y, velocity.y);
+                }
+            }
+            (Mode::Panel, Gesture::Pan { fingers: 1, phase, translation, velocity, .. }) => {
+                self.panel_drag(phase, 1.0, translation.y, velocity.y);
+            }
+            (Mode::Panel, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, .. }) => {
+                self.panel_t.to(0.0);
+            }
+
+            // Swipe up from the bottom edge inside an app: home / switcher.
+            (Mode::App, Gesture::EdgeSwipe { edge: Edge::Bottom, phase, translation, velocity, .. }) => {
+                let p = (-translation.y / h).max(0.0);
+                let speed = velocity.x.hypot(velocity.y);
+                match phase {
+                    Phase::Began => self.home_paused = false,
+                    Phase::Changed => {
+                        if p > 0.1 && speed < 160.0 {
+                            self.home_paused = true;
+                        } else if speed > 500.0 {
+                            self.home_paused = false;
+                        }
+                    }
+                    _ => {}
+                }
+                if phase.is_final() {
+                    if phase == Phase::Cancelled {
+                        self.app_t.to(1.0);
+                    } else if velocity.y < -900.0 || (p > 0.28 && !self.home_paused) {
+                        self.go_home();
+                    } else if p > 0.08 && self.home_paused {
+                        self.open_switcher();
+                    } else {
+                        self.app_t.to(1.0);
+                    }
+                    self.home_drag_x = 0.0;
+                } else {
+                    self.app_t.set((1.0 - p * 1.4).clamp(0.25, 1.0));
+                    self.home_drag_x = translation.x;
+                }
+            }
+            (Mode::Home, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, translation, .. }) => {
+                if translation.y < -60.0 {
+                    self.open_switcher();
+                }
+            }
+            (Mode::Switcher, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, .. }) => {
+                self.go_home();
+            }
+
+            // Side edges inside an app: back.
+            (Mode::App, Gesture::EdgeSwipe { edge: edge @ (Edge::Left | Edge::Right), phase, translation, start, .. }) => {
+                let amount = translation.x.abs();
+                if phase.is_final() {
+                    self.back = None;
+                    if phase == Phase::Ended && amount > 70.0 {
+                        self.back();
+                    }
+                } else {
+                    self.back = Some((edge, amount, start.y));
+                }
+            }
+
+            // Home screen: page swipe, or pull down for quick settings.
+            (Mode::Home, Gesture::Pan { fingers: 1, phase, translation, velocity, .. }) => {
+                if phase == Phase::Began {
+                    self.home_axis = Some(if translation.x.abs() >= translation.y.abs() { Axis::H } else { Axis::V });
+                    self.page_base = self.page_t.v;
+                }
+                match self.home_axis {
+                    Some(Axis::H) => {
+                        let max = (PAGES - 1) as f32;
+                        let mut v = self.page_base - translation.x / w;
+                        // Rubber-band past the ends.
+                        if v < 0.0 {
+                            v *= 0.3;
+                        } else if v > max {
+                            v = max + (v - max) * 0.3;
+                        }
+                        if phase.is_final() {
+                            let target = (v - velocity.x / w * 0.35).round().clamp(0.0, max);
+                            self.page_t.to(target);
+                        } else {
+                            self.page_t.set(v);
+                        }
+                    }
+                    Some(Axis::V) if translation.y > 0.0 || self.panel_dragging => {
+                        self.panel_drag(phase, 0.0, translation.y, velocity.y);
+                    }
+                    _ => {}
+                }
+                if phase.is_final() {
+                    self.home_axis = None;
+                }
+            }
+
+            // Pinch in on home: overview of running apps.
+            (Mode::Home, Gesture::Pinch { phase, scale, .. }) => {
+                if phase.is_final() {
+                    self.home_scale.to(1.0);
+                    if phase == Phase::Ended && scale < 0.8 && !self.running.is_empty() {
+                        self.open_switcher();
+                    }
+                } else {
+                    self.home_scale.set(scale.clamp(0.7, 1.08));
+                }
+            }
+
+            // Three-finger horizontal swipe: switch apps (COSMIC workspace style).
+            (Mode::Home | Mode::App, Gesture::Pan { fingers: 3, phase, translation, .. }) => {
+                if phase.is_final() {
+                    self.swipe3 = 0.0;
+                    if phase == Phase::Ended && !self.running.is_empty() {
+                        let n = self.running.len();
+                        let next = match (self.current.filter(|_| mode == Mode::App), translation.x) {
+                            (Some(c), x) if x < -70.0 => Some((c + 1) % n),
+                            (Some(c), x) if x > 70.0 => Some((c + n - 1) % n),
+                            (None, x) if x.abs() > 70.0 => Some(self.current.unwrap_or(n - 1)),
+                            _ => None,
+                        };
+                        if let Some(i) = next {
+                            let kind = self.running[i];
+                            self.launch(kind);
+                            if mode == Mode::App {
+                                self.app_t.set(1.0);
+                            }
+                        }
+                    }
+                } else if mode == Mode::App {
+                    self.swipe3 = translation.x;
+                }
+            }
+
+            (Mode::Home, Gesture::LongPress { .. }) => self.sheet = true,
+
+            // App switcher.
+            (Mode::Switcher, Gesture::Pan { fingers: 1, phase, start, translation, velocity }) => {
+                let (cw, ch, gap) = self.card_geometry();
+                if phase == Phase::Began {
+                    self.sw_axis = Some(if translation.x.abs() >= translation.y.abs() { Axis::H } else { Axis::V });
+                    self.sw_base = self.sw_scroll.v;
+                    self.sw_card = self.card_at(start);
+                }
+                match self.sw_axis {
+                    Some(Axis::H) => {
+                        let max = self.running.len().saturating_sub(1) as f32;
+                        let v = (self.sw_base - translation.x / (cw + gap)).clamp(-0.4, max + 0.4);
+                        if phase.is_final() {
+                            self.sw_scroll.to((v - velocity.x / (cw + gap) * 0.3).round().clamp(0.0, max));
+                        } else {
+                            self.sw_scroll.set(v);
+                        }
+                    }
+                    Some(Axis::V) => {
+                        let dy = translation.y.min(0.0);
+                        if phase.is_final() {
+                            if let Some(i) = self.sw_card {
+                                if phase == Phase::Ended && (dy < -ch * 0.3 || velocity.y < -800.0) {
+                                    self.close_app(i);
+                                }
+                            }
+                            self.sw_dismiss = 0.0;
+                        } else {
+                            self.sw_dismiss = dy;
+                        }
+                    }
+                    None => {}
+                }
+                if phase.is_final() {
+                    self.sw_axis = None;
+                    self.sw_card = None;
+                }
+            }
+            (Mode::Switcher, Gesture::Tap { pos, fingers: 1, .. }) => match self.card_at(pos) {
+                Some(i) => {
+                    let kind = self.running[i];
+                    self.app_t.set(0.64);
+                    self.launch(kind);
+                }
+                None => self.go_home(),
+            },
+
+            _ => {}
+        }
+        Task::none()
+    }
+}
+
+impl cosmic::Application for App {
+    type Executor = executor::Default;
+    type Flags = ();
+    type Message = Message;
+    const APP_ID: &'static str = "dev.cos.Mobile";
+
+    fn core(&self) -> &Core {
+        &self.core
+    }
+    fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
+    fn init(mut core: Core, _: ()) -> (Self, Task<Message>) {
+        core.window.show_headerbar = false;
+        core.window.content_container = false;
+        core.window.sharp_corners = true;
+        let mut app = App {
+            core,
+            size: Size::new(crate::PHONE_W, crate::PHONE_H),
+            now: chrono::Local::now(),
+            running: Vec::new(),
+            current: None,
+            apps: Apps::new(),
+            locked: true,
+            lock_t: Anim::at(1.0),
+            app_t: Anim::at(0.0),
+            page_t: Anim::at(0.0),
+            panel_t: Anim::at(0.0),
+            switcher_t: Anim::at(0.0),
+            sw_scroll: Anim::at(0.0),
+            home_scale: Anim::at(1.0),
+            sheet: false,
+            home_axis: None,
+            page_base: 0.0,
+            home_drag_x: 0.0,
+            home_paused: false,
+            panel_dragging: false,
+            back: None,
+            swipe3: 0.0,
+            sw_axis: None,
+            sw_base: 0.0,
+            sw_card: None,
+            sw_dismiss: 0.0,
+            dark: true,
+            accent: 0,
+            show_touches: true,
+            wifi: true,
+            bluetooth: true,
+            airplane: false,
+            dnd: false,
+            brightness: 1.0,
+            volume: 0.6,
+            wallpaper: 0,
+            notifications: Vec::new(),
+            layout_pref: LayoutPref::Auto,
+            monitor: None,
+            home_monitor: None,
+            docked: false,
+            phone_size: Size::new(crate::PHONE_W, crate::PHONE_H),
+            launcher: false,
+            qs_open: false,
+            pending_layout: false,
+            last_frame: None,
+        };
+        app.notify("Welcome to COSMIC Mobile", "Swipe down from the top for quick settings.");
+        app.notify("Gestures", "Swipe up from the bottom to go home; pause to see open apps.");
+        // COS_LAYOUT=phone|desktop|auto picks the starting layout.
+        let layout = match std::env::var("COS_LAYOUT").as_deref() {
+            Ok("desktop") => Some(LayoutPref::Desktop),
+            Ok("phone") => Some(LayoutPref::Phone),
+            _ => None,
+        };
+        let task = app.apply_theme();
+        if let Some(p) = layout {
+            app.locked = p != LayoutPref::Desktop;
+            app.lock_t.set(if app.locked { 1.0 } else { 0.0 });
+            if p == LayoutPref::Desktop {
+                for k in [AppKind::Files, AppKind::Terminal, AppKind::Settings] {
+                    app.launch(k);
+                }
+            }
+            // The window id isn't known yet; apply on the first tick.
+            app.pending_layout = true;
+            app.layout_pref = p;
+        }
+        (app, task)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
+        ];
+        if self.animating() || self.apps.stopwatch_running() {
+            subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
+        }
+        Subscription::batch(subs)
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        let was_desktop = self.desktop();
+        let task = self.handle(message);
+        let desktop = self.desktop();
+        if desktop != was_desktop {
+            self.on_form_factor_change(desktop);
+        }
+        task
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        if self.desktop() { crate::desktop::root(self) } else { crate::view::root(self) }
+    }
+}
+
+impl App {
+    fn handle(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Gesture(g) => return self.on_gesture(g),
+            Message::Frame(t) => {
+                let dt = self
+                    .last_frame
+                    .map(|l| t.duration_since(l).as_secs_f32())
+                    .unwrap_or(1.0 / 60.0)
+                    .min(0.05);
+                self.last_frame = Some(t);
+                for a in [
+                    &mut self.lock_t,
+                    &mut self.app_t,
+                    &mut self.page_t,
+                    &mut self.panel_t,
+                    &mut self.switcher_t,
+                    &mut self.sw_scroll,
+                    &mut self.home_scale,
+                ] {
+                    a.step(dt);
+                }
+                if !self.animating() {
+                    self.last_frame = None;
+                }
+            }
+            Message::Tick => {
+                self.now = chrono::Local::now();
+                let layout = if std::mem::take(&mut self.pending_layout) {
+                    self.set_layout(self.layout_pref)
+                } else {
+                    Task::none()
+                };
+                // Poll which display we're on (winit has no hot-plug event).
+                let poll = self.window_task(|id| {
+                    cosmic::iced::window::monitor_size(id).map(|m| cosmic::Action::App(Message::Monitor(m)))
+                });
+                return Task::batch([layout, poll]);
+            }
+            Message::Monitor(m) => return self.on_monitor(m),
+            Message::SetLayout(p) => return self.set_layout(p),
+            Message::Focus(i) => {
+                if i < self.running.len() {
+                    self.current = Some(i);
+                }
+            }
+            Message::CloseApp(i) => self.close_app(i),
+            Message::BackIn(i) => {
+                if let Some(k) = self.running.get(i).copied() {
+                    self.current = Some(i);
+                    self.apps.back(Some(k));
+                }
+            }
+            Message::ToggleLauncher => {
+                self.launcher = !self.launcher;
+                self.qs_open = false;
+            }
+            Message::ToggleQs => {
+                self.qs_open = !self.qs_open;
+                self.launcher = false;
+            }
+            Message::Resized(s) => self.size = s,
+            Message::Launch(k) => {
+                self.launch(k);
+                self.launcher = false;
+                self.qs_open = false;
+            }
+            Message::Back => self.back(),
+            Message::Lock => {
+                self.go_home();
+                self.locked = true;
+                self.lock_t.to(1.0);
+            }
+            Message::ClosePanel => self.panel_t.to(0.0),
+            Message::Toggle(q) => match q {
+                Qs::Wifi => self.wifi = !self.wifi,
+                Qs::Bluetooth => self.bluetooth = !self.bluetooth,
+                Qs::Airplane => {
+                    self.airplane = !self.airplane;
+                    if self.airplane {
+                        self.wifi = false;
+                        self.bluetooth = false;
+                    }
+                }
+                Qs::Dnd => self.dnd = !self.dnd,
+                Qs::Desktop => {
+                    let pref = if self.desktop() { LayoutPref::Phone } else { LayoutPref::Desktop };
+                    return self.set_layout(pref);
+                }
+                Qs::Touches => self.show_touches = !self.show_touches,
+                Qs::Dark => {
+                    self.dark = !self.dark;
+                    return self.apply_theme();
+                }
+            },
+            Message::Brightness(b) => self.brightness = b,
+            Message::Volume(v) => self.volume = v,
+            Message::Accent(i) => {
+                self.accent = i;
+                return self.apply_theme();
+            }
+            Message::ClearNotifications => self.notifications.clear(),
+            Message::DismissSheet => self.sheet = false,
+            Message::NextWallpaper => self.wallpaper = (self.wallpaper + 1) % crate::view::WALLPAPERS.len(),
+            Message::LabFingers(f) => self.apps.lab_fingers(f),
+            Message::LabGesture(g) => self.apps.lab_gesture(g),
+            Message::LabClear => self.apps.lab_clear(),
+            Message::PhotoGesture(g) => self.apps.photo_gesture(g),
+            Message::PhotoNext => self.apps.photo_next(),
+            Message::FilesOpen(i) => self.apps.files_open(i),
+            Message::TermInput(s) => self.apps.term_input = s,
+            Message::TermSubmit => {
+                let now = self.now;
+                if let Some(note) = self.apps.term_submit(now) {
+                    self.notify("Terminal", &note);
+                }
+            }
+            Message::Calc(k) => self.apps.calc(k),
+            Message::StopwatchToggle => self.apps.stopwatch_toggle(),
+            Message::StopwatchReset => self.apps.stopwatch_reset(),
+        }
+        Task::none()
+    }
+}

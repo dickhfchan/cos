@@ -1,0 +1,26 @@
+[package]
+name = "cos-mobile"
+version = "0.1.0"
+edition = "2024"
+description = "A phone-shaped, multi-touch shell built on libcosmic (the COSMIC desktop toolkit)"
+license = "MPL-2.0"
+
+[[bin]]
+name = "cos"
+path = "src/main.rs"
+
+[dependencies]
+env_logger = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dependencies.libcosmic]
+git = "https://github.com/pop-os/libcosmic"
+rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
+default-features = false
+features = ["winit", "tokio", "wgpu", "multi-window"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

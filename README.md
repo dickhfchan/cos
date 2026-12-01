@@ -1,0 +1,73 @@
+# COSMIC Mobile (`cos`)
+
+A phone-shaped, multi-touch shell built on **libcosmic** — the same Rust
+toolkit (on top of iced) that System76's COSMIC desktop uses — reshaped for a
+390×844 portrait screen.
+
+```sh
+cargo run            # first build fetches libcosmic and takes a few minutes
+cargo test           # gesture recognizer tests
+```
+
+## Gestures
+
+| Gesture | Where | Does |
+|---|---|---|
+| Swipe up | lock screen | unlock |
+| Swipe down from top edge | anywhere | quick settings (follows your finger) |
+| Swipe up from bottom edge | in an app | go home; **pause** mid-swipe → app switcher |
+| Swipe up from bottom edge | home | app switcher |
+| Swipe in from left/right edge | in an app | back |
+| Swipe left/right | home | change page |
+| Swipe down | home | quick settings |
+| Pinch in | home | app switcher |
+| Three-finger swipe left/right | home / app | switch apps |
+| Touch and hold | home | home-screen options |
+| Swipe card left/right, up, or tap it | switcher | scroll, close, or open |
+| Pinch / rotate / drag / double-tap | Photos | zoom, rotate, pan, reset |
+| Anything | Touch Lab | draws every finger, names the recognized gesture |
+
+## Phone ⇄ desktop (convergence)
+
+The same session switches between the phone layout and a COSMIC-style desktop
+layout. The desktop has a top panel, auto-tiled app windows, a dock, an
+Applications launcher and a quick-settings popover. Running apps and their
+state carry over in both directions.
+
+- **Auto** (default): the shell polls which display its window is on. Moving
+  the window to a *different* display than it started on counts as plugging in
+  an external screen: it maximizes into the desktop layout. Moving it back
+  undocks to phone size. A window resized to at least 900×560 also uses the
+  desktop layout.
+- **Phone / Desktop**: force one layout. Set it in Settings → Layout, with the
+  *Desktop mode* quick-settings tile, or at launch with
+  `COS_LAYOUT=desktop cargo run`.
+- Desktop touch: three-finger swipe ←→ moves focus between windows, ↑ opens
+  the launcher, ↓ closes it. Everything else goes to the windows.
+
+## Without a touchscreen (macOS etc.)
+
+The mouse is one finger. Modifier keys add simulated fingers, as in a phone
+simulator. Ghost dots show where they'll land:
+
+- **Option + drag**: two fingers mirrored around the centre (pinch / rotate)
+- **Option + Shift + drag**: two fingers side by side (two-finger pan)
+- **Ctrl or Cmd + drag**: three fingers (three-finger swipe)
+
+Real touch events (`Event::Touch`, e.g. on a Linux touchscreen) are handled
+natively with per-finger ids.
+
+## Layout
+
+| File | What |
+|---|---|
+| `src/gesture.rs` | Framework-independent recognizer: tap/double-tap, long-press, edge swipe, n-finger pan, pinch/rotate (unit-tested) |
+| `src/touch.rs` | `TouchSurface` widget: feeds iced touch/mouse events to the recognizer, claims sequences (cancelling child buttons) and draws touch indicators |
+| `src/widgets.rs` | `Transform` (offset/scale a subtree: page swipe, shrinking app card, live switcher thumbnails), `Sketch`, `Photo` |
+| `src/shell.rs` | `cosmic::Application`: state, animations, gesture → shell routing |
+| `src/desktop.rs` | Desktop layout: panel, tiled windows, dock, launcher, quick-settings popover |
+| `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
+| `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
+| `src/icons.rs` | Inline SVG icons, so no system icon theme is needed |
+
+libcosmic is pinned to a specific git revision in `Cargo.toml`.
