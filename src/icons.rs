@@ -163,7 +163,7 @@ fn glyph_for(kind: AppKind) -> String {
     match kind {
         AppKind::Files => r##"<path d="M20 34a7 7 0 0 1 7-7h16l7 7h23a7 7 0 0 1 7 7v27a7 7 0 0 1-7 7H27a7 7 0 0 1-7-7z" fill="#fff"/><path d="M20 42h60" stroke="#5ac8fa" stroke-width="2" opacity=".6"/>"##.into(),
         AppKind::Terminal => r##"<path d="M27 37l14 12-14 12" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="47" y="58" width="26" height="7" rx="3.5" fill="#30d158"/>"##.into(),
-        AppKind::Photos => r##"<circle cx="65" cy="35" r="10" fill="#fff"/><path d="M16 76l22-28 13 15 9-10 24 23z" fill="#fff"/>"##.into(),
+        AppKind::Photos => PHOTOS_ART.into(),
         AppKind::Settings => format!(
             r##"<path d="{}" fill="#3a3a3c" fill-rule="evenodd"/><circle cx="50" cy="50" r="20" fill="none" stroke="#636366" stroke-width="3"/>"##,
             gear(50.0, 50.0, 14, 36.0, 30.0, 11.0)
@@ -175,7 +175,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
         // The 24px glyphs from the apps, scaled up and filled white.
-        AppKind::Music => r##"<path d="M41 33l31-7v39" stroke="#fff" stroke-width="6" fill="none" stroke-linejoin="round"/><path d="M41 33v38" stroke="#fff" stroke-width="6"/><ellipse cx="33" cy="71" rx="9" ry="7.5" fill="#fff"/><ellipse cx="64" cy="65" rx="9" ry="7.5" fill="#fff"/>"##.into(),
+        AppKind::Music => MUSIC_ART.into(),
         AppKind::Weather => r##"<circle cx="42" cy="40" r="13" fill="#ffd60a"/><path d="M34 74a13 13 0 0 1 1-26 17 17 0 0 1 32 4 11 11 0 0 1 1 22z" fill="#fff"/>"##.into(),
         AppKind::Camera => r##"<path d="M38 33l4-7h16l4 7z" fill="#2c2c2e"/><rect x="18" y="32" width="64" height="42" rx="9" fill="#2c2c2e"/><circle cx="50" cy="53" r="14" fill="#636366" stroke="#d1d1d6" stroke-width="3.5"/><circle cx="50" cy="53" r="6" fill="#1c1c1e"/><circle cx="71" cy="41" r="2.5" fill="#ffd60a"/>"##.into(),
         AppKind::Notes => r##"<rect x="0" y="0" width="100" height="27" fill="#ffd426"/><path d="M0 27h100" stroke="#e0b400" stroke-width="1.5"/><path d="M14 44h72M14 58h72M14 72h72M14 86h50" stroke="#d6d0bd" stroke-width="2.5"/>"##.into(),
@@ -197,6 +197,54 @@ fn glyph_for(kind: AppKind) -> String {
         }
     }
 }
+
+/// A soft drop shadow for icon artwork (blurred alpha, offset down).
+macro_rules! shadow_filter {
+    ($id:literal, $blur:literal, $dy:literal, $alpha:literal) => {
+        concat!(
+            r#"<filter id=""#, $id, r#"" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur in="SourceAlpha" stdDeviation=""#, $blur,
+            r#""/><feOffset dy=""#, $dy, r#""/><feComponentTransfer><feFuncA type="linear" slope=""#, $alpha,
+            r#""/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>"#
+        )
+    };
+}
+
+/// Photos: two tilted prints on a sunset background; the front one is a
+/// small landscape (sky, sun, hills, lake), the back one a dusk sky.
+const PHOTOS_ART: &str = concat!(
+    r##"<defs><linearGradient id="pb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd86b"/><stop offset=".55" stop-color="#ff9a4a"/><stop offset="1" stop-color="#ff5e62"/></linearGradient>"##,
+    r##"<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ea8ff"/><stop offset="1" stop-color="#c4e8ff"/></linearGradient>"##,
+    r##"<linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f6cff"/><stop offset="1" stop-color="#ffb38a"/></linearGradient>"##,
+    r##"<linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4aa3f0"/><stop offset="1" stop-color="#1f5fa8"/></linearGradient>"##,
+    r##"<clipPath id="pic"><rect x="30" y="34" width="44" height="32" rx="2.5"/></clipPath>"##,
+    shadow_filter!("ps", "2.4", "2.4", ".32"),
+    r##"<radialGradient id="ph" cx=".2" cy=".15" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>"##,
+    r##"</defs><rect width="100" height="100" fill="url(#pb)"/><rect width="100" height="100" fill="url(#ph)"/>"##,
+    // The prints, scaled up to fill the tile.
+    r##"<g transform="translate(51 53) scale(1.28) translate(-51 -53)">"##,
+    // Back print.
+    r##"<g transform="rotate(-11 50 52)" filter="url(#ps)"><rect x="23" y="27" width="54" height="48" rx="5" fill="#fffaf3"/><rect x="27" y="31" width="46" height="33" rx="2.5" fill="url(#dusk)"/><circle cx="40" cy="43" r="3.5" fill="#fff4c2" opacity=".9"/></g>"##,
+    // Front print.
+    r##"<g transform="rotate(7 52 54)" filter="url(#ps)"><rect x="26" y="30" width="52" height="47" rx="5" fill="#fff"/><g clip-path="url(#pic)">"##,
+    r##"<rect x="30" y="34" width="44" height="32" fill="url(#sky)"/><circle cx="63" cy="43" r="5.2" fill="#ffd60a"/><circle cx="63" cy="43" r="8" fill="#ffd60a" opacity=".25"/>"##,
+    r##"<path d="M30 57l10-9 9 7 8-8 17 12v7H30z" fill="#8fdc9e"/><path d="M30 61l13-7 10 5 9-4 12 6v5H30z" fill="#2f9a57"/>"##,
+    r##"<rect x="30" y="61.5" width="44" height="4.5" fill="url(#lake)"/><path d="M36 63.5h8M52 64.5h10" stroke="#fff" stroke-opacity=".55" stroke-width=".9" stroke-linecap="round"/>"##,
+    r##"</g></g></g>"##,
+);
+
+/// Music: a glossy beamed double note with sound rings, on a deep
+/// pink-to-crimson gradient with a soft highlight.
+const MUSIC_ART: &str = concat!(
+    r##"<defs><linearGradient id="mb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a8a"/><stop offset=".5" stop-color="#fa2d55"/><stop offset="1" stop-color="#b80f4b"/></linearGradient>"##,
+    r##"<radialGradient id="mh" cx=".22" cy=".16" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>"##,
+    r##"<linearGradient id="mn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffdbe4"/></linearGradient>"##,
+    shadow_filter!("ms", "2.6", "2.8", ".35"),
+    r##"</defs><rect width="100" height="100" fill="url(#mb)"/><rect width="100" height="100" fill="url(#mh)"/>"##,
+    r##"<g fill="none" stroke="#fff" stroke-linecap="round"><circle cx="52" cy="50" r="33" stroke-opacity=".16" stroke-width="2.2"/><circle cx="52" cy="50" r="42" stroke-opacity=".1" stroke-width="2"/><circle cx="52" cy="50" r="51" stroke-opacity=".06" stroke-width="2"/></g>"##,
+    r##"<g transform="translate(50 50) scale(1.1) translate(-50 -48)"><g filter="url(#ms)" fill="url(#mn)"><path d="M37 32.5l32-8.5v9.5l-32 8.5z"/><rect x="36.5" y="33" width="5" height="36" rx="1"/><rect x="64" y="25" width="5" height="37" rx="1"/>"##,
+    r##"<ellipse cx="31.5" cy="69" rx="10.5" ry="8" transform="rotate(-22 31.5 69)"/><ellipse cx="59" cy="62" rx="10.5" ry="8" transform="rotate(-22 59 62)"/></g>"##,
+    r##"<ellipse cx="28.5" cy="66.5" rx="3.5" ry="1.8" transform="rotate(-22 28.5 66.5)" fill="#fff" opacity=".8"/><ellipse cx="56" cy="59.5" rx="3.5" ry="1.8" transform="rotate(-22 56 59.5)" fill="#fff" opacity=".8"/></g>"##,
+);
 
 fn app_icon_svg(kind: AppKind) -> String {
     let (top, bottom) = kind.colors();
