@@ -184,7 +184,7 @@ pub struct App {
     // In-flight gesture bookkeeping.
     pub home_axis: Option<Axis>,
     pub page_base: f32,
-    pub home_drag_x: f32,
+    pub home_drag_x: Anim,
     pub home_paused: bool,
     pub panel_dragging: bool,
     pub back: Option<(Edge, f32, f32)>, // edge, amount, y
@@ -192,7 +192,9 @@ pub struct App {
     pub panel_kind: PanelKind,
     pub torch: bool,
     pub playing: bool,
-    pub home_drag_y: f32,
+    pub home_drag_y: Anim,
+    /// A bottom-edge drag is in progress inside an app.
+    pub home_dragging: bool,
     pub swipe3: f32,
     pub sw_axis: Option<Axis>,
     pub sw_base: f32,
@@ -237,7 +239,7 @@ impl App {
             Mode::Panel
         } else if self.switcher_t.target > 0.5 {
             Mode::Switcher
-        } else if self.current.is_some() && self.app_t.target > 0.5 {
+        } else if self.current.is_some() && (self.app_t.target > 0.5 || self.home_dragging) {
             Mode::App
         } else {
             Mode::Home
@@ -440,6 +442,8 @@ impl App {
             self.sw_scroll,
             self.home_scale,
             self.back_x,
+            self.home_drag_x,
+            self.home_drag_y,
         ]
         .iter()
         .any(Anim::moving)
@@ -486,14 +490,24 @@ impl App {
         }
         self.app_t.to(1.0);
         self.switcher_t.to(0.0);
-        self.home_drag_x = 0.0;
+        self.clear_drags();
+    }
+
+    /// Ease any leftover drag offsets back to zero.
+    fn clear_drags(&mut self) {
+        self.home_dragging = false;
+        self.home_drag_x.to(0.0);
+        self.home_drag_y.to(0.0);
+        self.back_x.to(0.0);
+        self.back = None;
+        self.swipe3 = 0.0;
     }
 
     pub fn go_home(&mut self) {
         self.app_t.to(0.0);
         self.switcher_t.to(0.0);
         self.panel_t.to(0.0);
-        self.home_drag_x = 0.0;
+        self.clear_drags();
     }
 
     fn open_switcher(&mut self) {
@@ -505,7 +519,7 @@ impl App {
         self.sw_scroll.set(i as f32);
         self.switcher_t.to(1.0);
         self.app_t.to(0.0);
-        self.home_drag_x = 0.0;
+        self.clear_drags();
     }
 
     fn close_app(&mut self, idx: usize) {
@@ -662,12 +676,12 @@ impl App {
                     } else {
                         self.app_t.to(1.0);
                     }
-                    self.home_drag_x = 0.0;
-                    self.home_drag_y = 0.0;
+                    self.clear_drags();
                 } else {
+                    self.home_dragging = true;
                     self.app_t.set((1.0 - p * 1.4).clamp(0.25, 1.0));
-                    self.home_drag_x = translation.x;
-                    self.home_drag_y = translation.y * 0.5;
+                    self.home_drag_x.set(translation.x);
+                    self.home_drag_y.set(translation.y * 0.5);
                 }
             }
             (Mode::Home, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, translation, .. }) => {
@@ -861,7 +875,7 @@ impl cosmic::Application for App {
             sheet: false,
             home_axis: None,
             page_base: 0.0,
-            home_drag_x: 0.0,
+            home_drag_x: Anim::at(0.0),
             home_paused: false,
             panel_dragging: false,
             back: None,
@@ -869,7 +883,8 @@ impl cosmic::Application for App {
             panel_kind: PanelKind::Notifications,
             torch: false,
             playing: false,
-            home_drag_y: 0.0,
+            home_drag_y: Anim::at(0.0),
+            home_dragging: false,
             swipe3: 0.0,
             sw_axis: None,
             sw_base: 0.0,
@@ -971,6 +986,8 @@ impl App {
                     &mut self.sw_scroll,
                     &mut self.home_scale,
                     &mut self.back_x,
+                    &mut self.home_drag_x,
+                    &mut self.home_drag_y,
                 ] {
                     a.step(dt);
                 }

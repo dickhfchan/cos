@@ -507,8 +507,8 @@ fn app_layer(app: &App) -> Element<'_, Message> {
     let (fx, fy, fs) = icon_frame(app, kind).unwrap_or((w / 2.0, h / 2.0, w * 0.3));
     // Zoom from the icon's rectangle to full screen.
     let s = lerp(fs / w, 1.0, t).max(0.02);
-    let cx = lerp(fx, w / 2.0, t) + app.home_drag_x + app.swipe3 + app.back_x.v;
-    let cy = lerp(fy, h / 2.0, t) + app.home_drag_y;
+    let cx = lerp(fx, w / 2.0, t) + app.home_drag_x.v + app.swipe3 + app.back_x.v;
+    let cy = lerp(fy, h / 2.0, t) + app.home_drag_y.v;
     let radius = (1.0 - t).clamp(0.0, 1.0) * 90.0 + if app.back_x.v.abs() > 0.5 { 0.0 } else { 0.0 };
     let full = s > 0.999 && app.back_x.v.abs() < 0.5 && app.swipe3 == 0.0;
     let mut card = transform(app_screen(app, kind, radius)).offset(cx - w * s / 2.0, cy - h * s / 2.0).scale(if full { 1.0 } else { s });
