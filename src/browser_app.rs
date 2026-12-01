@@ -668,15 +668,29 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
         let items = cards.iter().enumerate().map(|(i, card)| {
             // A swiped card follows the finger and fades as it goes.
             let dx = if swipe == Some(i) { swipe_x } else { 0.0 };
-            let a = (1.0 + dx / (w * 1.1)).clamp(0.0, 1.0);
-            let fade = |c: Color| Color { a: c.a * a, ..c };
-            // Cards after a closed tab slide over from their old slot.
-            let (rx, ry) = if i >= reflow_from && reflow_t > 0.0 {
+            // Cards after a closed tab move from their old slot (i + 1) to
+            // their new one (i). Cards staying in their row slide left
+            // together, so they never overlap. A card wrapping to the
+            // previous row doesn't cut across the grid: it slides out left
+            // and fades in its old row during the first half, then slides
+            // in from the right and fades in at its new slot.
+            let step = w + gap;
+            let (rx, ry, ra) = if i >= reflow_from && reflow_t > 0.0 {
                 let ((ox, oy), (nx, ny)) = (slot(i + 1), slot(i));
-                ((ox - nx) * reflow_t, (oy - ny) * reflow_t)
+                if oy == ny {
+                    ((ox - nx) * reflow_t, 0.0, 1.0)
+                } else if reflow_t > 0.5 {
+                    let s = (1.0 - reflow_t) * 2.0;
+                    (ox - nx - s * step, oy - ny, 1.0 - s)
+                } else {
+                    let s = reflow_t * 2.0;
+                    (s * step, 0.0, 1.0 - s)
+                }
             } else {
-                (0.0, 0.0)
+                (0.0, 0.0, 1.0)
             };
+            let a = (1.0 + dx / (w * 1.1)).clamp(0.0, 1.0) * ra.clamp(0.0, 1.0);
+            let fade = |c: Color| Color { a: c.a * a, ..c };
             let thumb: Element<'_, Message> = if card.start_page {
                 container(
                     widget::svg(icons::handle(icons::COMPASS_OUTLINE, p.tertiary, 1.8))
