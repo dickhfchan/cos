@@ -42,6 +42,10 @@ pub enum BrowserMsg {
     CloseTab(usize),
     /// A horizontal drag on tab card `i` in the overview.
     CardSwipe(usize, Gesture),
+    /// A downward drag on the overview (pull down to close it).
+    OverviewPull(Gesture),
+    /// The overview grid scrolled away from (true) or back to the top.
+    OverviewScrolled(bool),
 }
 
 static URL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("browser-url"));
@@ -85,6 +89,11 @@ pub struct BrowserState {
     /// their old grid slots to their new ones as this goes 1 → 0.
     pub reflow_t: Anim,
     pub reflow_from: usize,
+    /// How far the overview is pulled down (pull down to close).
+    pub pull_y: Anim,
+    /// The overview grid isn't scrolled to the top, so pulling down
+    /// scrolls instead of closing.
+    pub tabs_scrolled: bool,
 }
 
 impl App {
@@ -195,9 +204,13 @@ impl App {
             BrowserMsg::Tabs(on) => {
                 self.browser.tabs_open = on;
                 self.browser.editing = false;
+                self.browser.tabs_scrolled = false;
+                self.browser.pull_y.set(0.0);
                 self.browser_swipe_reset();
             }
             BrowserMsg::CardSwipe(i, g) => self.browser_card_swipe(i, g),
+            BrowserMsg::OverviewPull(g) => self.browser_overview_pull(g),
+            BrowserMsg::OverviewScrolled(away) => self.browser.tabs_scrolled = away,
             BrowserMsg::UrlEdit(on) => {
                 self.browser.editing = on;
                 if on {
@@ -303,6 +316,24 @@ impl App {
                 self.browser.swipe_x.to(-self.size.width);
             }
             _ => self.browser.swipe_x.to(0.0),
+        }
+    }
+
+    /// Pull down to close the overview: the grid follows the finger
+    /// (fading); a long or fast pull returns to the current tab, anything
+    /// else springs back.
+    fn browser_overview_pull(&mut self, g: Gesture) {
+        let Gesture::Pan { fingers: 1, phase, translation, velocity, .. } = g else { return };
+        let dy = translation.y.max(0.0);
+        match phase {
+            Phase::Began | Phase::Changed => self.browser.pull_y.set(dy),
+            Phase::Ended if dy > 120.0 || (velocity.y > 700.0 && dy > 20.0) => {
+                self.browser.tabs_open = false;
+                self.browser.tabs_scrolled = false;
+                self.browser.pull_y.set(0.0);
+                self.browser_swipe_reset();
+            }
+            _ => self.browser.pull_y.to(0.0),
         }
     }
 
@@ -652,6 +683,9 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
     let count = cards.len();
     let (swipe, swipe_x) = (app.browser.swipe, app.browser.swipe_x.v);
     let (reflow_from, reflow_t) = (app.browser.reflow_from, app.browser.reflow_t.v);
+    let pull = app.browser.pull_y.v.max(0.0);
+    // Pulling down fades the whole grid.
+    let pull_alpha = (1.0 - pull / 420.0).clamp(0.25, 1.0);
 
     let grid = widget::responsive(move |size| {
         let gap = 16.0;
@@ -689,7 +723,7 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
             } else {
                 (0.0, 0.0, 1.0)
             };
-            let a = (1.0 + dx / (w * 1.1)).clamp(0.0, 1.0) * ra.clamp(0.0, 1.0);
+            let a = (1.0 + dx / (w * 1.1)).clamp(0.0, 1.0) * ra.clamp(0.0, 1.0) * pull_alpha;
             let fade = |c: Color| Color { a: c.a * a, ..c };
             let thumb: Element<'_, Message> = if card.start_page {
                 container(
@@ -772,8 +806,21 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
                 .padding([gap, gap]),
         )
         .height(Length::Fill)
+        .on_scroll(|vp| Message::Browser(BrowserMsg::OverviewScrolled(vp.absolute_offset().y > 1.0)))
         .into()
     });
+
+    // Pull down (from the top of the grid) to close the overview. Only
+    // downward drags are taken, so cards still get their sideways swipes.
+    let pull_accept = if app.browser.tabs_scrolled {
+        Accept::NONE
+    } else {
+        Accept { pan1: true, pan1_down: true, ..Accept::NONE }
+    };
+    let grid = touch_surface(crate::widgets::transform(grid).offset(0.0, pull * 0.6))
+        .accept(pull_accept)
+        .edges(false)
+        .on_gesture(|g| Message::Browser(BrowserMsg::OverviewPull(g)));
 
     let plus = ios::flat(
         container(icons::icon(icons::PLUS, p.blue, 26.0)).center(Length::Fixed(44.0)),

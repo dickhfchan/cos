@@ -67,6 +67,8 @@ bookmarks toolbar. A favourites start page is shown when no page is open.
   tab is its own Servo WebView on one shared rendering context; only the
   active one is shown, and background tabs are rendered for their
   thumbnails while the overview is open.
+- Pulling the tab overview down (from the top of its grid) closes it and
+  returns to the current tab.
 - Swiping in from the left edge goes back in history (or closes the tab
   overview). At the start page it
   goes home like any app.

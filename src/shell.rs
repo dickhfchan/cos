@@ -453,6 +453,7 @@ impl App {
             self.home_drag_y,
             self.browser.swipe_x,
             self.browser.reflow_t,
+            self.browser.pull_y,
         ]
         .iter()
         .any(Anim::moving)
@@ -1015,6 +1016,7 @@ impl App {
                     &mut self.home_drag_y,
                     &mut self.browser.swipe_x,
                     &mut self.browser.reflow_t,
+                    &mut self.browser.pull_y,
                 ] {
                     a.step(dt);
                 }

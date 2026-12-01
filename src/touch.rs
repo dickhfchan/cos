@@ -44,6 +44,9 @@ pub struct Accept {
     /// Single-finger pans only count when they start out horizontal, so a
     /// scrollable inside keeps vertical drags (e.g. swipe-to-close cards).
     pub pan1_horizontal: bool,
+    /// Single-finger pans only count when they start out downward (e.g.
+    /// pull down to dismiss), so other drags reach the content.
+    pub pan1_down: bool,
 }
 
 impl Accept {
@@ -56,6 +59,7 @@ impl Accept {
         pan3: false,
         pan1_zone: None,
         pan1_horizontal: false,
+        pan1_down: false,
     };
     pub const ALL: Self = Self {
         taps: true,
@@ -66,6 +70,7 @@ impl Accept {
         pan3: true,
         pan1_zone: None,
         pan1_horizontal: false,
+        pan1_down: false,
     };
 
     fn allows(&self, g: &Gesture) -> bool {
@@ -382,11 +387,16 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
         // Filter to accepted gestures; any accepted non-tap gesture claims
         // the sequence.
         gestures.retain(|g| self.accept.allows(g));
-        if self.accept.pan1_horizontal {
+        if self.accept.pan1_horizontal || self.accept.pan1_down {
+            let (horizontal, down) = (self.accept.pan1_horizontal, self.accept.pan1_down);
             gestures.retain(|g| match g {
-                Gesture::Pan { fingers: 1, phase, translation, .. } => {
-                    if *phase == Phase::Began && translation.x.abs() < translation.y.abs() * 1.2 {
-                        state.pan_rejected = true;
+                Gesture::Pan { fingers: 1, phase, translation: t, .. } => {
+                    if *phase == Phase::Began {
+                        let is_horizontal = t.x.abs() >= t.y.abs() * 1.2;
+                        let is_down = t.y > 0.0 && t.y >= t.x.abs() * 1.2;
+                        if !((horizontal && is_horizontal) || (down && is_down)) {
+                            state.pan_rejected = true;
+                        }
                     }
                     !state.pan_rejected
                 }
