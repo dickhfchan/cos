@@ -172,7 +172,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
         AppKind::Clock => clock_icon(),
         AppKind::Browser => compass(),
-        AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
+        AppKind::Store => STORE_ART.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
         // The 24px glyphs from the apps, scaled up and filled white.
         AppKind::Music => MUSIC_ART.into(),
@@ -182,7 +182,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
         AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
-        AppKind::Contacts => r##"<circle cx="50" cy="39" r="14" fill="#fff"/><path d="M24 78c2-15 13-22 26-22s24 7 26 22z" fill="#fff"/>"##.into(),
+        AppKind::Contacts => CONTACTS_ART.into(),
         AppKind::Calendar => {
             // A page with a red header and a month of dots, today in red.
             let mut s = String::from(r##"<rect x="21" y="22" width="58" height="56" rx="9" fill="#fff" stroke="#d1d1d6" stroke-width="2"/><path d="M21 31a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v7H21z" fill="#ff3b30"/>"##);
@@ -230,6 +230,39 @@ const PHOTOS_ART: &str = concat!(
     r##"<path d="M30 57l10-9 9 7 8-8 17 12v7H30z" fill="#8fdc9e"/><path d="M30 61l13-7 10 5 9-4 12 6v5H30z" fill="#2f9a57"/>"##,
     r##"<rect x="30" y="61.5" width="44" height="4.5" fill="url(#lake)"/><path d="M36 63.5h8M52 64.5h10" stroke="#fff" stroke-opacity=".55" stroke-width=".9" stroke-linecap="round"/>"##,
     r##"</g></g></g>"##,
+);
+
+/// Contacts, after the iOS icon: a warm light-grey tile, a large grey
+/// disc with a white head-and-shoulders silhouette, and glassy blue /
+/// orange / green index tabs down the right edge.
+const CONTACTS_ART: &str = concat!(
+    r##"<defs><linearGradient id="ob" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6e3dc"/><stop offset="1" stop-color="#c9c6be"/></linearGradient>"##,
+    r##"<linearGradient id="od" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b3b1ac"/><stop offset="1" stop-color="#97958f"/></linearGradient>"##,
+    r##"<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>"##,
+    r##"<clipPath id="oc"><circle cx="43" cy="50" r="29"/></clipPath>"##,
+    shadow_filter!("os", "1.6", "1.2", ".25"),
+    r##"</defs><rect width="100" height="100" fill="url(#ob)"/>"##,
+    // Index tabs.
+    r##"<g filter="url(#os)"><rect x="87" y="-2" width="15" height="38" fill="#1a8cff"/><rect x="87" y="37" width="15" height="30" fill="#ff8a00"/><rect x="87" y="68" width="15" height="34" fill="#30c85a"/></g>"##,
+    r##"<rect x="87" y="0" width="13" height="100" fill="url(#tg)"/>"##,
+    // Disc with silhouette.
+    r##"<circle cx="43" cy="50" r="30.5" fill="#8f8d88" opacity=".55"/><circle cx="43" cy="50" r="29" fill="url(#od)"/>"##,
+    r##"<g clip-path="url(#oc)" fill="#fff"><circle cx="43" cy="41" r="11.5"/><ellipse cx="43" cy="76" rx="22" ry="15"/></g>"##,
+);
+
+/// Store, after the iOS App Store icon: a saturated blue tile (lighter at
+/// the top) with a glassy white "A" of three rounded strokes; the two
+/// legs cross at the apex and the crossbar runs past them.
+const STORE_ART: &str = concat!(
+    r##"<defs><linearGradient id="sb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2aa6ff"/><stop offset=".55" stop-color="#0d78f5"/><stop offset="1" stop-color="#0a55e0"/></linearGradient>"##,
+    r##"<linearGradient id="sg" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="80"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d4ebff"/></linearGradient>"##,
+    shadow_filter!("ss", "1.8", "1.6", ".22"),
+    r##"</defs><rect width="100" height="100" fill="url(#sb)"/>"##,
+    r##"<g filter="url(#ss)" stroke="url(#sg)" stroke-width="8.5" stroke-linecap="round" fill="none">"##,
+    r##"<path d="M28 73L55 23"/><path d="M45 23L72 73"/><path d="M19 61.5h62"/>"##,
+    r##"</g>"##,
+    // Glassy edge highlights along the strokes.
+    r##"<g stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".7" fill="none"><path d="M26 70.5L52.5 21.5"/><path d="M21 59h58"/></g>"##,
 );
 
 /// Camera: a dark camera body with a textured grip band, shutter button
