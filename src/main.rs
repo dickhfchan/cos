@@ -5,6 +5,7 @@ mod apps;
 mod desktop;
 mod gesture;
 mod icons;
+mod ios;
 mod shell;
 mod touch;
 mod view;

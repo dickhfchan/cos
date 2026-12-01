@@ -409,3 +409,141 @@ pub fn generate_photo(seed: u32) -> img::Handle {
     }
     img::Handle::from_rgba(n, n, px)
 }
+
+// ---------------------------------------------------------------------------
+// PillSlider: the tall rounded brightness / volume control.
+
+use cosmic::iced::advanced::svg::{self as svgr, Renderer as _};
+use cosmic::iced::advanced::widget::tree;
+use cosmic::iced::touch;
+
+pub struct PillSlider<'a, Message> {
+    value: f32,
+    on_change: Box<dyn Fn(f32) -> Message + 'a>,
+    icon: svgr::Handle,
+    radius: f32,
+}
+
+pub fn pill_slider<'a, Message>(
+    value: f32,
+    icon: svgr::Handle,
+    radius: f32,
+    on_change: impl Fn(f32) -> Message + 'a,
+) -> PillSlider<'a, Message> {
+    PillSlider { value: value.clamp(0.0, 1.0), on_change: Box::new(on_change), icon, radius }
+}
+
+#[derive(Default)]
+struct PillState {
+    /// (pointer id or None for mouse, start y, start value)
+    drag: Option<(Option<u64>, f32, f32)>,
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for PillSlider<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<PillState>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(PillState::default())
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.width(Length::Fill).height(Length::Fill).max())
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _: &Rectangle,
+    ) {
+        let b = layout.bounds();
+        let st = tree.state.downcast_mut::<PillState>();
+        let mut moved_to = None;
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some(p) = cursor.position_over(b) {
+                    st.drag = Some((None, p.y, self.value));
+                    shell.capture_event();
+                }
+            }
+            Event::Touch(touch::Event::FingerPressed { id, position }) if b.contains(*position) => {
+                st.drag = Some((Some(id.0), position.y, self.value));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if matches!(st.drag, Some((None, ..))) {
+                    moved_to = Some(position.y);
+                }
+            }
+            Event::Touch(touch::Event::FingerMoved { id, position }) => {
+                if matches!(st.drag, Some((Some(f), ..)) if f == id.0) {
+                    moved_to = Some(position.y);
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if matches!(st.drag, Some((None, ..))) {
+                    st.drag = None;
+                }
+            }
+            Event::Touch(touch::Event::FingerLifted { id, .. } | touch::Event::FingerLost { id, .. }) => {
+                if matches!(st.drag, Some((Some(f), ..)) if f == id.0) {
+                    st.drag = None;
+                }
+            }
+            _ => {}
+        }
+        if let (Some(y), Some((_, sy, sv))) = (moved_to, st.drag) {
+            let v = (sv + (sy - y) / b.height).clamp(0.0, 1.0);
+            shell.publish((self.on_change)(v));
+            shell.capture_event();
+        }
+    }
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let b = layout.bounds();
+        let r = self.radius.min(b.width / 2.0);
+        renderer.fill_quad(
+            renderer::Quad { bounds: b, border: Border { radius: r.into(), ..Default::default() }, ..Default::default() },
+            Background::Color(Color::from_rgba(0.16, 0.16, 0.18, 0.94)),
+        );
+        let fh = b.height * self.value;
+        if fh > 0.5 {
+            let top_r = (r - (b.height - fh)).max(0.0);
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(Point::new(b.x, b.y + b.height - fh), Size::new(b.width, fh)),
+                    border: Border { radius: [top_r, top_r, r, r].into(), ..Default::default() },
+                    ..Default::default()
+                },
+                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.95)),
+            );
+        }
+        let s = 26.0;
+        let icon_rect = Rectangle::new(Point::new(b.center_x() - s / 2.0, b.y + b.height - s - 18.0), Size::new(s, s));
+        let covered = fh > 18.0 + s / 2.0;
+        let mut svg = svgr::Svg::new(self.icon.clone());
+        svg.color = Some(if covered { Color::from_rgb8(0x6e, 0x6e, 0x73) } else { Color::WHITE });
+        renderer.draw_svg(svg, icon_rect, b);
+    }
+}
+
+impl<'a, Message: 'a> From<PillSlider<'a, Message>> for Element<'a, Message> {
+    fn from(w: PillSlider<'a, Message>) -> Self {
+        Element::new(w)
+    }
+}

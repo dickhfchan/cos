@@ -14,44 +14,64 @@ use crate::apps::{AppKind, Apps, CalcKey};
 use crate::gesture::{Edge, Gesture, Phase, Pt};
 use crate::touch::Accept;
 
-pub const STATUS_H: f32 = 34.0;
-pub const INDICATOR_H: f32 = 22.0;
+pub const STATUS_H: f32 = 54.0;
+pub const INDICATOR_H: f32 = 21.0;
 
+/// iOS system tint colours.
 pub const ACCENTS: [(&str, (f32, f32, f32)); 6] = [
-    ("Teal", (0.39, 0.82, 0.87)),
-    ("Blue", (0.40, 0.62, 0.98)),
-    ("Purple", (0.70, 0.55, 0.97)),
-    ("Pink", (0.95, 0.50, 0.68)),
-    ("Orange", (0.98, 0.64, 0.30)),
-    ("Green", (0.55, 0.83, 0.45)),
+    ("Blue", (0.039, 0.518, 1.0)),
+    ("Purple", (0.749, 0.353, 0.949)),
+    ("Pink", (1.0, 0.216, 0.373)),
+    ("Orange", (1.0, 0.624, 0.039)),
+    ("Green", (0.188, 0.820, 0.345)),
+    ("Teal", (0.251, 0.784, 0.878)),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKind {
+    /// Pulled from the top-left / middle: notifications over the wallpaper.
+    Notifications,
+    /// Pulled from the top-right corner: Control Center.
+    Control,
+}
+
 /// A value that eases toward a target each frame.
+/// A spring-animated value (iOS-like: fast, nearly critically damped).
 #[derive(Debug, Clone, Copy)]
 pub struct Anim {
     pub v: f32,
     pub target: f32,
+    vel: f32,
 }
 
 impl Anim {
     pub const fn at(v: f32) -> Self {
-        Self { v, target: v }
+        Self { v, target: v, vel: 0.0 }
     }
     pub fn set(&mut self, v: f32) {
         self.v = v;
         self.target = v;
+        self.vel = 0.0;
     }
     pub fn to(&mut self, t: f32) {
         self.target = t;
     }
     pub fn moving(&self) -> bool {
-        (self.v - self.target).abs() > 1e-4
+        (self.v - self.target).abs() > 1e-4 || self.vel.abs() > 1e-3
     }
     fn step(&mut self, dt: f32) {
-        let k = 1.0 - (-dt * 14.0).exp();
-        self.v += (self.target - self.v) * k;
-        if (self.target - self.v).abs() < 0.001 {
-            self.v = self.target;
+        // Damped spring, integrated in small sub-steps for stability.
+        const STIFFNESS: f32 = 260.0;
+        const DAMPING: f32 = 30.0;
+        let n = (dt / 0.004).ceil().max(1.0) as usize;
+        let h = dt / n as f32;
+        for _ in 0..n {
+            let a = STIFFNESS * (self.target - self.v) - DAMPING * self.vel;
+            self.vel += a * h;
+            self.v += self.vel * h;
+        }
+        if (self.target - self.v).abs() < 0.0008 && self.vel.abs() < 0.02 {
+            self.set(self.target);
         }
     }
 }
@@ -115,6 +135,10 @@ pub enum Message {
     BackIn(usize),
     ToggleLauncher,
     ToggleQs,
+    // iOS extras
+    Torch,
+    LockCamera,
+    PlayPause,
     Toggle(Qs),
     Brightness(f32),
     Volume(f32),
@@ -164,6 +188,11 @@ pub struct App {
     pub home_paused: bool,
     pub panel_dragging: bool,
     pub back: Option<(Edge, f32, f32)>, // edge, amount, y
+    pub back_x: Anim,                   // interactive back: app slides with the finger
+    pub panel_kind: PanelKind,
+    pub torch: bool,
+    pub playing: bool,
+    pub home_drag_y: f32,
     pub swipe3: f32,
     pub sw_axis: Option<Axis>,
     pub sw_base: f32,
@@ -309,6 +338,50 @@ impl App {
         }
     }
 
+    /// Control Center grid: (margin, unit, gap, top).
+    pub fn cc_grid(&self) -> (f32, f32, f32, f32) {
+        let (m, g) = (26.0, 14.0);
+        let u = ((self.size.width - 2.0 * m - 3.0 * g) / 4.0).min(88.0);
+        let m = (self.size.width - 4.0 * u - 3.0 * g) / 2.0;
+        (m, u, g, STATUS_H + 26.0)
+    }
+
+    pub fn cc_bottom(&self) -> f32 {
+        let (_, u, g, top) = self.cc_grid();
+        top + (2.0 * u + g) * 2.0 + g + u + g
+    }
+
+    fn open_screen(&mut self, screen: &str) {
+        if screen != "lock" {
+            self.locked = false;
+            self.lock_t.set(0.0);
+        }
+        match screen {
+            "library" => self.page_t.set(1.0),
+            "control" | "notifications" => {
+                self.panel_kind = if screen == "control" { PanelKind::Control } else { PanelKind::Notifications };
+                self.panel_t.set(1.0);
+            }
+            "switcher" => {
+                for k in [AppKind::Files, AppKind::Settings, AppKind::Calculator] {
+                    self.launch(k);
+                }
+                self.app_t.set(0.0);
+                self.switcher_t.set(1.0);
+                self.sw_scroll.set(2.0);
+            }
+            "sheet" => self.sheet = true,
+            s if s.starts_with("app:") => {
+                let name = s[4..].to_lowercase();
+                if let Some(k) = AppKind::ALL.iter().find(|k| k.name().to_lowercase().replace(' ', "") == name) {
+                    self.launch(*k);
+                    self.app_t.set(1.0);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn current_app(&self) -> Option<AppKind> {
         self.current.and_then(|i| self.running.get(i).copied())
     }
@@ -331,10 +404,14 @@ impl App {
             Mode::Panel => Accept {
                 edges: true,
                 pan1: true,
-                pan1_zone: Some(cosmic::iced::Rectangle::new(
-                    cosmic::iced::Point::new(0.0, self.panel_h() * self.panel_t.v - 56.0),
-                    Size::new(self.size.width, self.size.height),
-                )),
+                // Control Center: only swipes below the modules close it, so
+                // its sliders keep working.
+                pan1_zone: (self.panel_kind == PanelKind::Control).then(|| {
+                    cosmic::iced::Rectangle::new(
+                        cosmic::iced::Point::new(0.0, self.cc_bottom()),
+                        Size::new(self.size.width, self.size.height),
+                    )
+                }),
                 ..none
             },
             Mode::Switcher => Accept { pan1: true, taps: true, edges: true, ..none },
@@ -362,6 +439,7 @@ impl App {
             self.switcher_t,
             self.sw_scroll,
             self.home_scale,
+            self.back_x,
         ]
         .iter()
         .any(Anim::moving)
@@ -369,8 +447,16 @@ impl App {
 
     pub fn theme(&self) -> cosmic::Theme {
         let (r, g, b) = ACCENTS[self.accent].1;
+        let p = crate::ios::Palette::new(self.dark);
         let builder = if self.dark { ThemeBuilder::dark() } else { ThemeBuilder::light() };
-        cosmic::Theme::custom(Arc::new(builder.accent(Srgb::new(r, g, b)).build()))
+        let bg = cosmic::cosmic_theme::palette::Srgba::new(p.grouped_bg.r, p.grouped_bg.g, p.grouped_bg.b, 1.0);
+        cosmic::Theme::custom(Arc::new(
+            builder
+                .accent(Srgb::new(r, g, b))
+                .bg_color(bg)
+                .font(crate::ios::FAMILY)
+                .build(),
+        ))
     }
 
     fn apply_theme(&self) -> Task<Message> {
@@ -446,18 +532,33 @@ impl App {
         }
     }
 
+    /// Card width, height and the scroll stride (px per card).
     pub fn card_geometry(&self) -> (f32, f32, f32) {
-        let cw = self.size.width * 0.64;
-        let ch = self.size.height * 0.64;
-        (cw, ch, 18.0)
+        let cw = self.size.width * 0.7;
+        let ch = self.size.height * 0.7;
+        (cw, ch, cw * 0.86)
+    }
+
+    /// Horizontal centre of card `i`: cards to the left of the focused one
+    /// tuck underneath it, as in the iOS app switcher.
+    pub fn card_x(&self, i: usize) -> f32 {
+        let (_, _, stride) = self.card_geometry();
+        let d = i as f32 - self.sw_scroll.v;
+        let k = if d < 0.0 { 0.42 } else { 1.0 };
+        self.size.width / 2.0 + d * stride * k
+    }
+
+    pub fn card_top(&self) -> f32 {
+        let (_, ch, _) = self.card_geometry();
+        (self.size.height - ch) / 2.0 + 10.0
     }
 
     fn card_at(&self, p: Pt) -> Option<usize> {
-        let (cw, ch, gap) = self.card_geometry();
-        let top = (self.size.height - ch) / 2.0;
-        (0..self.running.len()).find(|&i| {
-            let cx = self.size.width / 2.0 + (i as f32 - self.sw_scroll.v) * (cw + gap);
-            (p.x - cx).abs() <= cw / 2.0 && p.y >= top - 30.0 && p.y <= top + ch
+        let (cw, ch, _) = self.card_geometry();
+        let top = self.card_top();
+        // Later cards are drawn on top, so hit-test from the end.
+        (0..self.running.len()).rev().find(|&i| {
+            (p.x - self.card_x(i)).abs() <= cw / 2.0 && p.y >= top - 36.0 && p.y <= top + ch
         })
     }
 
@@ -518,9 +619,14 @@ impl App {
             }
 
             // Pull down from the top edge: quick settings.
-            (_, Gesture::EdgeSwipe { edge: Edge::Top, phase, translation, velocity, .. }) => {
+            (_, Gesture::EdgeSwipe { edge: Edge::Top, phase, translation, velocity, start }) => {
                 // Ignore when the panel is already fully open.
                 if !(mode == Mode::Panel && !self.panel_dragging) {
+                    if phase == Phase::Began {
+                        // Right "ear" → Control Center, elsewhere → notifications.
+                        self.panel_kind =
+                            if start.x > w * 0.62 { PanelKind::Control } else { PanelKind::Notifications };
+                    }
                     self.panel_drag(phase, 0.0, translation.y, velocity.y);
                 }
             }
@@ -557,9 +663,11 @@ impl App {
                         self.app_t.to(1.0);
                     }
                     self.home_drag_x = 0.0;
+                    self.home_drag_y = 0.0;
                 } else {
                     self.app_t.set((1.0 - p * 1.4).clamp(0.25, 1.0));
                     self.home_drag_x = translation.x;
+                    self.home_drag_y = translation.y * 0.5;
                 }
             }
             (Mode::Home, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, translation, .. }) => {
@@ -572,15 +680,21 @@ impl App {
             }
 
             // Side edges inside an app: back.
-            (Mode::App, Gesture::EdgeSwipe { edge: edge @ (Edge::Left | Edge::Right), phase, translation, start, .. }) => {
+            (Mode::App, Gesture::EdgeSwipe { edge: edge @ (Edge::Left | Edge::Right), phase, translation, start, velocity }) => {
                 let amount = translation.x.abs();
+                let sign = if edge == Edge::Left { 1.0 } else { -1.0 };
                 if phase.is_final() {
                     self.back = None;
-                    if phase == Phase::Ended && amount > 70.0 {
+                    let fast = velocity.x * sign > 500.0;
+                    if phase == Phase::Ended && (amount > w * 0.35 || (fast && amount > 30.0)) {
                         self.back();
+                        self.back_x.set(0.0);
+                    } else {
+                        self.back_x.to(0.0);
                     }
                 } else {
                     self.back = Some((edge, amount, start.y));
+                    self.back_x.set(sign * amount);
                 }
             }
 
@@ -608,6 +722,9 @@ impl App {
                         }
                     }
                     Some(Axis::V) if translation.y > 0.0 || self.panel_dragging => {
+                        if phase == Phase::Began {
+                            self.panel_kind = PanelKind::Notifications;
+                        }
                         self.panel_drag(phase, 0.0, translation.y, velocity.y);
                     }
                     _ => {}
@@ -658,7 +775,7 @@ impl App {
 
             // App switcher.
             (Mode::Switcher, Gesture::Pan { fingers: 1, phase, start, translation, velocity }) => {
-                let (cw, ch, gap) = self.card_geometry();
+                let (_, ch, stride) = self.card_geometry();
                 if phase == Phase::Began {
                     self.sw_axis = Some(if translation.x.abs() >= translation.y.abs() { Axis::H } else { Axis::V });
                     self.sw_base = self.sw_scroll.v;
@@ -667,9 +784,9 @@ impl App {
                 match self.sw_axis {
                     Some(Axis::H) => {
                         let max = self.running.len().saturating_sub(1) as f32;
-                        let v = (self.sw_base - translation.x / (cw + gap)).clamp(-0.4, max + 0.4);
+                        let v = (self.sw_base - translation.x / (stride * 0.7)).clamp(-0.4, max + 0.4);
                         if phase.is_final() {
-                            self.sw_scroll.to((v - velocity.x / (cw + gap) * 0.3).round().clamp(0.0, max));
+                            self.sw_scroll.to((v - velocity.x / stride * 0.25).round().clamp(0.0, max));
                         } else {
                             self.sw_scroll.set(v);
                         }
@@ -748,6 +865,11 @@ impl cosmic::Application for App {
             home_paused: false,
             panel_dragging: false,
             back: None,
+            back_x: Anim::at(0.0),
+            panel_kind: PanelKind::Notifications,
+            torch: false,
+            playing: false,
+            home_drag_y: 0.0,
             swipe3: 0.0,
             sw_axis: None,
             sw_base: 0.0,
@@ -774,7 +896,7 @@ impl cosmic::Application for App {
             pending_layout: false,
             last_frame: None,
         };
-        app.notify("Welcome to COSMIC Mobile", "Swipe down from the top for quick settings.");
+        app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
         app.notify("Gestures", "Swipe up from the bottom to go home; pause to see open apps.");
         // COS_LAYOUT=phone|desktop|auto picks the starting layout.
         let layout = match std::env::var("COS_LAYOUT").as_deref() {
@@ -794,6 +916,11 @@ impl cosmic::Application for App {
             // The window id isn't known yet; apply on the first tick.
             app.pending_layout = true;
             app.layout_pref = p;
+        }
+        // COS_SCREEN opens a given screen directly (handy for screenshots):
+        // lock | home | library | control | notifications | switcher | sheet | app:<name>
+        if let Ok(screen) = std::env::var("COS_SCREEN") {
+            app.open_screen(&screen);
         }
         (app, task)
     }
@@ -843,6 +970,7 @@ impl App {
                     &mut self.switcher_t,
                     &mut self.sw_scroll,
                     &mut self.home_scale,
+                    &mut self.back_x,
                 ] {
                     a.step(dt);
                 }
@@ -880,6 +1008,13 @@ impl App {
             Message::ToggleLauncher => {
                 self.launcher = !self.launcher;
                 self.qs_open = false;
+            }
+            Message::Torch => self.torch = !self.torch,
+            Message::PlayPause => self.playing = !self.playing,
+            Message::LockCamera => {
+                self.locked = false;
+                self.lock_t.to(0.0);
+                self.launch(AppKind::Photos);
             }
             Message::ToggleQs => {
                 self.qs_open = !self.qs_open;

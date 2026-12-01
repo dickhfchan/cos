@@ -1,5 +1,17 @@
 # COSMIC Mobile (`cos`)
 
+> **Branch `ios-style`:** the look and feel follows iOS. That means
+> superellipse app icons, home-screen widgets, an App Library page, a frosted
+> dock with a Search pill, and a camera-pill status bar. It also has a
+> lock screen with flashlight and camera buttons, a separate Notification
+> Centre (pull down top-left) and Control Center (pull down top-right) with
+> pill sliders, and apps that zoom out of their icons. Other changes: a
+> stacked app switcher, an interactive edge-swipe back, an action sheet,
+> inset grouped Settings with switches and a segmented control, and an
+> iOS-style Calculator and Stopwatch. Animations use springs and text is
+> set in Helvetica Neue when it's installed. All icons and art are
+> original drawings. `main` keeps the COSMIC look.
+
 A phone-shaped, multi-touch shell built on **libcosmic** — the same Rust
 toolkit (on top of iced) that System76's COSMIC desktop uses — reshaped for a
 390×844 portrait screen.
@@ -14,15 +26,16 @@ cargo test           # gesture recognizer tests
 | Gesture | Where | Does |
 |---|---|---|
 | Swipe up | lock screen | unlock |
-| Swipe down from top edge | anywhere | quick settings (follows your finger) |
+| Pull down from top-right edge | anywhere | Control Center |
+| Pull down from top-left / middle edge | anywhere | Notification Centre (follows your finger) |
 | Swipe up from bottom edge | in an app | go home; **pause** mid-swipe → app switcher |
 | Swipe up from bottom edge | home | app switcher |
-| Swipe in from left/right edge | in an app | back |
+| Swipe in from left/right edge | in an app | back (the app slides with your finger) |
 | Swipe left/right | home | change page |
-| Swipe down | home | quick settings |
+| Swipe down | home | Notification Centre |
 | Pinch in | home | app switcher |
 | Three-finger swipe left/right | home / app | switch apps |
-| Touch and hold | home | home-screen options |
+| Touch and hold | home | home-screen action sheet |
 | Swipe card left/right, up, or tap it | switcher | scroll, close, or open |
 | Pinch / rotate / drag / double-tap | Photos | zoom, rotate, pan, reset |
 | Anything | Touch Lab | draws every finger, names the recognized gesture |
@@ -68,6 +81,10 @@ natively with per-finger ids.
 | `src/desktop.rs` | Desktop layout: panel, tiled windows, dock, launcher, quick-settings popover |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
+| `src/ios.rs` | iOS-style design layer: system palette, type, switch, segmented control, inset grouped lists, nav bar |
 | `src/icons.rs` | Inline SVG icons, so no system icon theme is needed |
+
+`COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
+opens a screen directly, which is useful for screenshots.
 
 libcosmic is pinned to a specific git revision in `Cargo.toml`.

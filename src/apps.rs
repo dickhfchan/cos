@@ -4,11 +4,14 @@
 use std::time::{Duration, Instant};
 
 use cosmic::iced::advanced::image as img;
-use cosmic::iced::{Alignment, Color, Length};
-use cosmic::widget::{self, button, column, container, row, settings, text};
+use cosmic::iced::{Alignment, Border, Color, Length};
+use cosmic::widget::{self, button, column, container, row, text};
 use cosmic::{Element, theme};
 
+use cosmic::iced::font::Weight;
+
 use crate::gesture::{Gesture, Phase, Pt};
+use crate::ios::{self, Palette};
 use crate::icons;
 use crate::shell::{ACCENTS, App, Message, Qs};
 use crate::touch::{Accept, touch_surface};
@@ -48,28 +51,17 @@ impl AppKind {
             AppKind::Clock => "Clock",
         }
     }
-    pub fn glyph(self) -> &'static str {
-        match self {
-            AppKind::Settings => icons::SETTINGS,
-            AppKind::TouchLab => icons::TOUCH,
-            AppKind::Photos => icons::PHOTOS,
-            AppKind::Files => icons::FILES,
-            AppKind::Terminal => icons::TERMINAL,
-            AppKind::Calculator => icons::CALCULATOR,
-            AppKind::Clock => icons::CLOCK,
-        }
-    }
-    /// Tile gradient (top, bottom).
+    /// Icon gradient (top, bottom).
     pub fn colors(self) -> (Color, Color) {
-        let c = |r, g, b| Color::from_rgb8(r, g, b);
+        use crate::ios::hex;
         match self {
-            AppKind::Settings => (c(0x6b, 0x72, 0x80), c(0x3a, 0x40, 0x4c)),
-            AppKind::TouchLab => (c(0xf0, 0x6f, 0x9a), c(0x9b, 0x4d, 0xd6)),
-            AppKind::Photos => (c(0xfb, 0xb0, 0x4a), c(0xe2, 0x5b, 0x45)),
-            AppKind::Files => (c(0x5b, 0xc8, 0xf5), c(0x2f, 0x7b, 0xd9)),
-            AppKind::Terminal => (c(0x3b, 0x3f, 0x4a), c(0x14, 0x16, 0x1c)),
-            AppKind::Calculator => (c(0x8b, 0xd9, 0x6a), c(0x2f, 0xa3, 0x6b)),
-            AppKind::Clock => (c(0x9c, 0x8b, 0xf7), c(0x55, 0x48, 0xc8)),
+            AppKind::Settings => (hex(0xd8d8dd), hex(0x8e8e93)),
+            AppKind::TouchLab => (hex(0xff6ba8), hex(0x9a4be8)),
+            AppKind::Photos => (hex(0xffcf3f), hex(0xff7a1a)),
+            AppKind::Files => (hex(0x63d2ff), hex(0x0a7cff)),
+            AppKind::Terminal => (hex(0x3a3a3c), hex(0x0b0b0d)),
+            AppKind::Calculator => (hex(0x3a3a3c), hex(0x111113)),
+            AppKind::Clock => (hex(0x2c2c2e), hex(0x050506)),
         }
     }
 }
@@ -416,42 +408,36 @@ fn fmt_num(v: f64) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Views
+// Views (iOS-styled)
 
-fn title_bar<'a>(app: &'a App, title: &'a str, can_back: bool) -> Element<'a, Message> {
-    let fg = app.theme().cosmic().on_bg_color().into();
-    let back: Element<'a, Message> = if can_back {
-        button::custom(icons::icon(icons::BACK, fg, 22.0))
-            .class(theme::Button::Text)
-            .padding(6)
-            .on_press(Message::Back)
-            .into()
-    } else {
-        widget::space::horizontal().width(Length::Fixed(34.0)).into()
-    };
-    row![back, text::title3(title)]
-        .spacing(4)
-        .align_y(Alignment::Center)
-        .padding([4, 12])
-        .into()
-}
-
-/// The app with its own phone-style title bar.
+/// The app with its iOS navigation bar (large title, "‹ Back").
 pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
+    let p = ios::palette(app);
     let (title, can_back) = title(app, kind);
-    column![title_bar(app, title, can_back), body(app, kind)].spacing(6).into()
+    match kind {
+        // Full-bleed apps without a navigation bar.
+        AppKind::Calculator | AppKind::Photos => body(app, kind),
+        _ => {
+            let back = can_back.then(|| ("Files", Message::Back));
+            let p = if matches!(kind, AppKind::Terminal | AppKind::Clock) { Palette::new(true) } else { p };
+            column![ios::nav(&p, title, back), body(app, kind)].into()
+        }
+    }
 }
 
 /// Title and whether in-app back is possible.
 pub fn title(app: &App, kind: AppKind) -> (&'static str, bool) {
     match (kind, app.apps.folder) {
         (AppKind::Files, Some(f)) => (FS[f].0, true),
+        (AppKind::Files, None) => ("Browse", false),
+        (AppKind::Clock, _) => ("Stopwatch", false),
         _ => (kind.name(), false),
     }
 }
 
 /// The app content without any title bar (desktop windows draw their own).
 pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
+    let p = ios::palette(app);
     let a = &app.apps;
     match kind {
         AppKind::Settings => settings_view(app),
@@ -462,21 +448,18 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
                 .on_fingers(Message::LabFingers)
                 .on_gesture(Message::LabGesture);
             column![
-                container(text::body(&a.last_gesture)).padding([0, 16]),
-                container(canvas)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .class(theme::Container::Card),
+                container(ios::t(a.last_gesture.as_str(), 15.0, Weight::Medium, p.secondary)).padding([0, 20]),
+                container(container(canvas).width(Length::Fill).height(Length::Fill).class(ios::solid(p.cell, 16.0)))
+                    .padding([0, 16]),
                 row![
-                    text::caption(format!("{} finger(s) down", a.live.len())),
+                    ios::t(format!("{} finger(s) down", a.live.len()), 15.0, Weight::Normal, p.secondary),
                     widget::space::horizontal(),
-                    button::standard("Clear").on_press(Message::LabClear),
+                    ios::link("Clear", p.blue, Message::LabClear),
                 ]
                 .align_y(Alignment::Center)
-                .padding([0, 16]),
+                .padding([0, 20]),
             ]
             .spacing(10)
-            .padding([0, 0, 8, 0])
             .into()
         }
         AppKind::Photos => {
@@ -484,120 +467,128 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
                 .accept(Accept { edges: false, long_press: false, pan3: false, ..Accept::ALL })
                 .edges(false)
                 .on_gesture(Message::PhotoGesture);
+            let white = Color::WHITE;
             column![
+                container(ios::t("Photos", 17.0, Weight::Semibold, white)).center_x(Length::Fill).padding([10, 0]),
                 container(view).width(Length::Fill).height(Length::Fill),
                 row![
-                    text::caption(format!(
-                        "×{:.2}   {:+.0}°   pinch • rotate • drag • double-tap",
-                        a.zoom,
-                        a.rotation.to_degrees()
-                    )),
+                    ios::t(
+                        format!("{:.0}%   {:+.0}°", a.zoom * 100.0, a.rotation.to_degrees()),
+                        13.0,
+                        Weight::Normal,
+                        ios::alpha(white, 0.6)
+                    ),
                     widget::space::horizontal(),
-                    button::standard("Next").on_press(Message::PhotoNext),
+                    ios::link("Next", p.blue, Message::PhotoNext),
                 ]
                 .align_y(Alignment::Center)
-                .padding([0, 16]),
+                .padding([4, 20]),
             ]
-            .spacing(8)
-            .padding([0, 0, 8, 0])
             .into()
         }
         AppKind::Files => {
-            let fg: Color = app.theme().cosmic().accent_color().into();
-            let mut list = widget::list_column();
-            match a.folder {
-                None => {
-                    for (i, (name, items)) in FS.iter().enumerate() {
-                        list = list.add(
-                            button::custom(
-                                row![
-                                    icons::icon(icons::FOLDER, fg, 24.0),
-                                    text::body(*name),
-                                    widget::space::horizontal(),
-                                    text::caption(format!("{} items", items.len())),
-                                ]
-                                .spacing(12)
-                                .align_y(Alignment::Center),
-                            )
-                            .class(theme::Button::Text)
-                            .width(Length::Fill)
-                            .padding([8, 4])
-                            .on_press(Message::FilesOpen(i)),
-                        );
-                    }
-                }
-                Some(f) => {
-                    for item in FS[f].1 {
-                        list = list.add(
-                            row![icons::icon(icons::DOC, fg, 22.0), text::body(*item)]
-                                .spacing(12)
-                                .align_y(Alignment::Center)
-                                .padding([8, 4]),
-                        );
-                    }
-                }
-            }
-            widget::scrollable(container(list).padding([0, 14])).height(Length::Fill).into()
+            let folder_color = p.blue;
+            let cells: Vec<ios::Cell<'_>> = match a.folder {
+                None => FS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, items))| {
+                        ios::cell(ios::body(&p, *name))
+                            .icon(icons::icon(icons::FOLDER, folder_color, 26.0))
+                            .trailing(ios::t(format!("{}", items.len()), 17.0, Weight::Normal, p.secondary))
+                            .chevron()
+                            .on_press(Message::FilesOpen(i))
+                    })
+                    .collect(),
+                Some(f) => FS[f]
+                    .1
+                    .iter()
+                    .map(|item| ios::cell(ios::body(&p, *item)).icon(icons::icon(icons::DOC, p.gray, 24.0)))
+                    .collect(),
+            };
+            let header = if a.folder.is_some() { None } else { Some("Locations") };
+            widget::scrollable(column![ios::section(&p, header, cells, None)].padding([8, 0])).height(Length::Fill).into()
         }
         AppKind::Terminal => {
+            let mono = Color::from_rgb8(0xd5, 0xe1, 0xf0);
             let lines = a
                 .term_lines
                 .iter()
-                .fold(column![].spacing(2), |c, l| c.push(text::monotext(l.as_str())));
-            let mono = Color::from_rgb8(0xd5, 0xe1, 0xf0);
+                .fold(column![].spacing(2), |c, l| c.push(text::monotext(l.as_str()).class(theme::Text::Color(mono))));
             container(
                 column![
-                    widget::scrollable(lines)
-                        .anchor_bottom()
-                        .height(Length::Fill)
-                        .width(Length::Fill),
+                    widget::scrollable(lines).anchor_bottom().height(Length::Fill).width(Length::Fill),
                     widget::text_input("command", &a.term_input)
                         .on_input(Message::TermInput)
                         .on_submit(|_| Message::TermSubmit),
                 ]
                 .spacing(8),
             )
-            .padding(12)
-            .class(theme::Container::custom(move |_| container::Style {
-                background: Some(Color::from_rgb8(0x12, 0x14, 0x19).into()),
-                text_color: Some(mono),
-                ..Default::default()
-            }))
+            .padding([4, 16, 8, 16])
             .height(Length::Fill)
             .into()
         }
         AppKind::Calculator => calculator_view(app),
-        AppKind::Clock => {
-            let sw = a.stopwatch();
-            let cs = sw.as_millis() / 10;
-            column![
-                widget::space::vertical().height(Length::Fixed(30.0)),
-                text(app.now.format("%H:%M").to_string()).size(84),
-                text::title4(app.now.format("%A, %B %e").to_string()),
-                widget::space::vertical().height(Length::Fixed(40.0)),
-                text::heading("Stopwatch"),
-                text(format!("{:02}:{:02}.{:02}", cs / 6000, (cs / 100) % 60, cs % 100)).size(48),
-                row![
-                    button::suggested(if a.stopwatch_running() { "Stop" } else { "Start" })
-                        .on_press(Message::StopwatchToggle),
-                    button::standard("Reset").on_press(Message::StopwatchReset),
-                ]
-                .spacing(12),
-            ]
-            .spacing(6)
-            .align_x(Alignment::Center)
-            .width(Length::Fill)
-            .into()
-        }
+        AppKind::Clock => clock_view(app),
     }
 }
 
 fn settings_view(app: &App) -> Element<'_, Message> {
-    let accents = ACCENTS.iter().enumerate().fold(row![].spacing(10), |r, (i, (_, (cr, cg, cb)))| {
+    use crate::shell::LayoutPref;
+    let p = ios::palette(app);
+    let on_off = |b: bool| ios::t(if b { "On" } else { "Off" }, 17.0, Weight::Normal, p.secondary);
+
+    let profile = ios::section(
+        &p,
+        None,
+        vec![
+            ios::cell(
+                row![
+                    container(ios::t("C", 28.0, Weight::Semibold, Color::WHITE))
+                        .center(Length::Fixed(60.0))
+                        .class(ios::solid(p.gray, 30.0)),
+                    column![
+                        ios::t("COSMIC Mobile", 22.0, Weight::Normal, p.label),
+                        ios::t("libcosmic · iced · multi-touch", 13.0, Weight::Normal, p.secondary),
+                    ]
+                    .spacing(2),
+                ]
+                .spacing(14)
+                .align_y(Alignment::Center)
+                .padding([10, 0])
+                .into(),
+            ),
+        ],
+        None,
+    );
+
+    let connectivity = ios::section(
+        &p,
+        None,
+        vec![
+            ios::cell(ios::body(&p, "Airplane Mode"))
+                .icon(ios::row_icon(icons::AIRPLANE, p.orange))
+                .trailing(ios::switch(&p, app.airplane, Message::Toggle(Qs::Airplane))),
+            ios::cell(ios::body(&p, "Wi-Fi"))
+                .icon(ios::row_icon(icons::WIFI, p.blue))
+                .trailing(ios::switch(&p, app.wifi, Message::Toggle(Qs::Wifi))),
+            ios::cell(ios::body(&p, "Bluetooth"))
+                .icon(ios::row_icon(icons::BLUETOOTH, p.blue))
+                .trailing(ios::switch(&p, app.bluetooth, Message::Toggle(Qs::Bluetooth))),
+            ios::cell(ios::body(&p, "Focus"))
+                .icon(ios::row_icon(icons::MOON, p.indigo))
+                .trailing(on_off(app.dnd))
+                .chevron()
+                .on_press(Message::Toggle(Qs::Dnd)),
+        ],
+        None,
+    );
+
+    let accents = ACCENTS.iter().enumerate().fold(row![].spacing(12), |r, (i, (_, (cr, cg, cb)))| {
         let c = Color::from_rgb(*cr, *cg, *cb);
         let selected = i == app.accent;
         r.push(
-            button::custom(widget::space::horizontal().width(Length::Fixed(26.0)).height(Length::Fixed(26.0)))
+            button::custom(widget::space::horizontal().width(Length::Fixed(28.0)).height(Length::Fixed(28.0)))
                 .class(theme::Button::Custom {
                     active: Box::new(move |_, t| swatch(c, selected, t)),
                     disabled: Box::new(move |t| swatch(c, selected, t)),
@@ -609,94 +600,101 @@ fn settings_view(app: &App) -> Element<'_, Message> {
         )
     });
 
-    let content = column![
-        settings::section()
-            .title("Appearance")
-            .add(settings::item("Dark style", widget::toggler(app.dark).on_toggle(|_| Message::Toggle(Qs::Dark))))
-            .add(settings::item_row(vec![text::body("Accent").into(), widget::space::horizontal().into(), accents.into()]))
-            .add(settings::item("Next wallpaper", button::standard("Change").on_press(Message::NextWallpaper))),
-        layout_section(app),
-        settings::section()
-            .title("Display")
-            .add(settings::item(
-                "Brightness",
-                widget::slider(0.2..=1.0, app.brightness, Message::Brightness).step(0.01_f32).width(Length::Fixed(150.0)),
-            )),
-        settings::section()
-            .title("Touch & gestures")
-            .add(settings::item(
-                "Show touches",
-                widget::toggler(app.show_touches).on_toggle(|_| Message::Toggle(Qs::Touches)),
-            ))
-            .add(text::caption(
-                "Swipe up from the bottom: home (pause for open apps)\n\
-                 Swipe down from the top: quick settings\n\
-                 Swipe in from a side: back\n\
-                 Three fingers left/right: switch apps\n\
-                 Pinch in on the home screen: app overview\n\
-                 Touch and hold the home screen: options",
-            )),
-        settings::section()
-            .title("Mouse emulation (no touchscreen)")
-            .add(text::caption(
-                "Drag = one finger\n\
-                 ⌥ Option + drag = pinch / rotate (mirrored fingers)\n\
-                 ⌥ Option + ⇧ Shift + drag = two-finger pan\n\
-                 ⌃ Ctrl or ⌘ Cmd + drag = three-finger swipe",
-            )),
-        settings::section().title("About").add(settings::item(
-            "Built with",
-            text::body("libcosmic · iced"),
-        )),
-        settings::section().title("Power").add(settings::item(
-            "Lock screen",
-            button::standard("Lock").on_press(Message::Lock),
-        )),
-    ]
-    .spacing(18)
-    .padding([0, 14, 20, 14]);
-    widget::scrollable(content).height(Length::Fill).into()
-}
+    let display = ios::section(
+        &p,
+        Some("Display & Brightness"),
+        vec![
+            ios::cell(ios::body(&p, "Dark Appearance"))
+                .icon(ios::row_icon(icons::MOON, p.gray))
+                .trailing(ios::switch(&p, app.dark, Message::Toggle(Qs::Dark))),
+            ios::cell(
+                row![
+                    icons::icon(icons::SUN, p.secondary, 16.0),
+                    widget::slider(0.2..=1.0, app.brightness, Message::Brightness).step(0.01_f32),
+                    icons::icon(icons::SUN, p.secondary, 24.0),
+                ]
+                .width(Length::Fill)
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into(),
+            ),
+            ios::cell(ios::body(&p, "Accent")).trailing(accents.into()),
+            ios::cell(ios::body(&p, "Wallpaper"))
+                .icon(ios::row_icon(icons::PHOTOS, p.teal))
+                .trailing(ios::t("Next", 17.0, Weight::Normal, p.secondary))
+                .chevron()
+                .on_press(Message::NextWallpaper),
+        ],
+        None,
+    );
 
-fn layout_section(app: &App) -> Element<'_, Message> {
-    use crate::shell::LayoutPref;
-    let choice = |label: &'static str, p: LayoutPref| -> Element<'_, Message> {
-        if app.layout_pref == p {
-            button::suggested(label).on_press(Message::SetLayout(p)).into()
-        } else {
-            button::standard(label).on_press(Message::SetLayout(p)).into()
-        }
+    let sel = match app.layout_pref {
+        LayoutPref::Auto => 0,
+        LayoutPref::Phone => 1,
+        LayoutPref::Desktop => 2,
     };
-    let display = match app.monitor {
+    let display_info = match app.monitor {
         Some(m) => format!(
-            "This display: {:.0}×{:.0}{}",
+            "Auto uses the phone layout on the built-in display and the desktop layout on another display or in a large window. This display: {:.0}×{:.0}{}.",
             m.width,
             m.height,
-            if app.docked { " (external — docked)" } else { "" }
+            if app.docked { " (external)" } else { "" }
         ),
-        None => "This display: unknown".into(),
+        None => "Auto uses the phone layout on the built-in display and the desktop layout on another display or in a large window.".into(),
     };
-    settings::section()
-        .title("Layout")
-        .add(row![
-            choice("Auto", LayoutPref::Auto),
-            choice("Phone", LayoutPref::Phone),
-            choice("Desktop", LayoutPref::Desktop),
-        ]
-        .spacing(8))
-        .add(text::caption(format!(
-            "Auto: phone layout on the built-in display; desktop layout when moved to another display \
-             or when the window is at least {:.0}×{:.0}.\n{display}",
-            crate::shell::DESKTOP_MIN.width,
-            crate::shell::DESKTOP_MIN.height
-        )))
-        .into()
+    let layout = column![
+        container(ios::t("LAYOUT", 13.0, Weight::Normal, p.secondary)).padding([0, 32, 7, 32]),
+        container(
+            container(ios::segmented(
+                &p,
+                &[
+                    ("Auto", Message::SetLayout(LayoutPref::Auto)),
+                    ("Phone", Message::SetLayout(LayoutPref::Phone)),
+                    ("Desktop", Message::SetLayout(LayoutPref::Desktop)),
+                ],
+                sel,
+            ))
+            .padding(12)
+            .class(ios::solid(p.cell, 10.0)),
+        )
+        .padding([0, 16]),
+        container(ios::t(display_info, 13.0, Weight::Normal, p.secondary)).padding([7, 32, 0, 32]),
+    ];
+
+    let touch = ios::section(
+        &p,
+        Some("Touch"),
+        vec![
+            ios::cell(ios::body(&p, "Show Touches"))
+                .icon(ios::row_icon(icons::TOUCH, p.pink))
+                .trailing(ios::switch(&p, app.show_touches, Message::Toggle(Qs::Touches))),
+        ],
+        Some(
+            "Swipe up from the bottom to go home; pause for open apps. Pull down at the top right for Control Center, \
+             top left for notifications. Swipe from the left edge to go back. Three fingers left/right switch apps.\n\n\
+             Without a touchscreen: Option-drag pinches and rotates, Option-Shift-drag pans with two fingers, \
+             Ctrl- or Cmd-drag swipes with three.",
+        ),
+    );
+
+    let lock = ios::section(
+        &p,
+        None,
+        vec![ios::cell(ios::t("Lock Screen", 17.0, Weight::Normal, p.red)).on_press(Message::Lock)],
+        None,
+    );
+
+    widget::scrollable(
+        column![profile, connectivity, display, layout, touch, lock].spacing(34).padding([8, 0, 30, 0]),
+    )
+    .height(Length::Fill)
+    .into()
 }
 
 fn swatch(c: Color, selected: bool, t: &cosmic::Theme) -> button::Style {
     let mut s = button::Style::new();
     s.background = Some(c.into());
-    s.border_radius = 13.0.into();
+    s.border_radius = 14.0.into();
     if selected {
         s.border_width = 3.0;
         s.border_color = t.cosmic().on_bg_color().into();
@@ -706,7 +704,9 @@ fn swatch(c: Color, selected: bool, t: &cosmic::Theme) -> button::Style {
 
 fn calculator_view(app: &App) -> Element<'_, Message> {
     use CalcKey::*;
-    let accent: Color = app.theme().cosmic().accent_color().into();
+    use crate::ios::hex;
+    // iOS-style calculator colours (always dark).
+    let (fn_bg, num_bg, op_bg) = (hex(0xa5a5a5), hex(0x333333), hex(0xff9f0a));
     let rows: [[(&str, CalcKey); 4]; 5] = [
         [("AC", Clear), ("±", Sign), ("%", Percent), ("÷", Op('÷'))],
         [("7", Digit(7)), ("8", Digit(8)), ("9", Digit(9)), ("×", Op('×'))],
@@ -714,53 +714,98 @@ fn calculator_view(app: &App) -> Element<'_, Message> {
         [("1", Digit(1)), ("2", Digit(2)), ("3", Digit(3)), ("+", Op('+'))],
         [("0", Digit(0)), ("", Digit(0)), (".", Dot), ("=", Eq)],
     ];
-    let mut grid = column![].spacing(10);
+    let gap = 14.0;
+    let d = ((app.size.width.min(430.0) - 2.0 * 18.0 - 3.0 * gap) / 4.0).floor();
+    let mut grid = column![].spacing(gap);
     for r in rows {
-        let mut line = row![].spacing(10);
-        for (i, (label, key)) in r.into_iter().enumerate() {
+        let mut line = row![].spacing(gap);
+        for (label, key) in r {
             if label.is_empty() {
                 continue;
             }
-            let is_op = matches!(key, Op(_) | Eq);
+            let (bg, fg) = match key {
+                Clear | Sign | Percent => (fn_bg, Color::BLACK),
+                Op(_) | Eq => (op_bg, Color::WHITE),
+                _ => (num_bg, Color::WHITE),
+            };
             let wide = label == "0";
-            let width = if wide { Length::FillPortion(2) } else { Length::FillPortion(1) };
-            let _ = i;
-            line = line.push(
-                button::custom(
-                    container(text(label).size(28))
-                        .center_x(Length::Fill)
-                        .center_y(Length::Fill),
-                )
-                .width(width)
-                .height(Length::Fixed(72.0))
-                .class(theme::Button::Custom {
-                    active: Box::new(move |_, t| key_style(is_op, accent, t, false)),
-                    disabled: Box::new(move |t| key_style(is_op, accent, t, false)),
-                    hovered: Box::new(move |_, t| key_style(is_op, accent, t, false)),
-                    pressed: Box::new(move |_, t| key_style(is_op, accent, t, true)),
-                })
-                .on_press(Message::Calc(key)),
-            );
+            let width = if wide { 2.0 * d + gap } else { d };
+            let content = container(ios::t(label, if matches!(key, Op(_) | Eq) { 38.0 } else { 32.0 }, Weight::Normal, fg));
+            let content = if wide {
+                content.padding([0.0, d * 0.36]).center_y(Length::Fixed(d)).width(Length::Fixed(width))
+            } else {
+                content.center(Length::Fixed(d))
+            };
+            let pressed = if bg == num_bg { hex(0x737373) } else if bg == op_bg { hex(0xfcc78e) } else { hex(0xd9d9d9) };
+            line = line.push(ios::flat(content, bg, pressed, d / 2.0, Message::Calc(key)));
         }
         grid = grid.push(line);
     }
+    let display_size = if app.apps.display.len() > 7 { 58.0 } else { 86.0 };
     column![
         widget::space::vertical(),
-        container(text(&app.apps.display).size(64)).align_right(Length::Fill).padding([0, 8]),
-        grid,
+        container(ios::t(app.apps.display.as_str(), display_size, Weight::Light, Color::WHITE))
+            .align_right(Length::Fill)
+            .padding([0, 26]),
+        container(grid).center_x(Length::Fill),
     ]
-    .spacing(16)
-    .padding([0, 16, 16, 16])
+    .spacing(14)
+    .padding([0, 0, 14, 0])
     .height(Length::Fill)
     .into()
 }
 
-fn key_style(op: bool, accent: Color, t: &cosmic::Theme, pressed: bool) -> button::Style {
-    let mut s = button::Style::new();
-    let base: Color = if op { accent } else { t.cosmic().primary_component_color().into() };
-    let bg = if pressed { Color { a: 0.7, ..base } } else { base };
-    s.background = Some(bg.into());
-    s.border_radius = 36.0.into();
-    s.text_color = Some(if op { Color::from_rgb8(0x10, 0x12, 0x16) } else { t.cosmic().on_bg_color().into() });
-    s
+fn clock_view(app: &App) -> Element<'_, Message> {
+    use crate::ios::hex;
+    let a = &app.apps;
+    let sw = a.stopwatch();
+    let cs = sw.as_millis() / 10;
+    let running = a.stopwatch_running();
+    let p = Palette::new(true);
+    let round = |label: &'static str, fg: Color, bg: Color, msg: Message| -> Element<'_, Message> {
+        // iOS stopwatch buttons: tinted disc with a thin inner ring.
+        ios::flat(
+            container(
+                container(ios::t(label, 17.0, Weight::Normal, fg))
+                    .center(Length::Fixed(74.0))
+                    .class(theme::Container::custom(move |_| container::Style {
+                        border: Border { radius: 37.0.into(), width: 2.0, color: Color::BLACK },
+                        ..Default::default()
+                    })),
+            )
+            .center(Length::Fixed(80.0)),
+            bg,
+            ios::alpha(bg, 0.7),
+            40.0,
+            msg,
+        )
+        .into()
+    };
+    let (start_label, start_fg, start_bg) = if running {
+        ("Stop", p.red, hex(0x330e0c))
+    } else {
+        ("Start", p.green, hex(0x0a2a12))
+    };
+    column![
+        widget::space::vertical().height(Length::Fixed(40.0)),
+        container(ios::t(
+            format!("{:02}:{:02},{:02}", cs / 6000, (cs / 100) % 60, cs % 100),
+            80.0,
+            Weight::Thin,
+            Color::WHITE
+        ))
+        .center_x(Length::Fill),
+        widget::space::vertical().height(Length::Fixed(40.0)),
+        row![
+            round("Reset", Color::WHITE, hex(0x333333), Message::StopwatchReset),
+            widget::space::horizontal(),
+            round(start_label, start_fg, start_bg, Message::StopwatchToggle),
+        ]
+        .padding([0, 18]),
+        widget::space::vertical(),
+        container(ios::t(app.now.format("%H:%M:%S").to_string(), 17.0, Weight::Normal, p.secondary)).center_x(Length::Fill),
+        widget::space::vertical().height(Length::Fixed(12.0)),
+    ]
+    .height(Length::Fill)
+    .into()
 }

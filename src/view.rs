@@ -1,29 +1,38 @@
-//! Shell views: lock screen, home (paged grid + dock), app layer, app
-//! switcher, quick-settings panel, home options sheet. Everything is
-//! stacked inside one root `TouchSurface`.
+//! Phone shell views, iOS-inspired: lock screen, home screen with widgets,
+//! dock and App Library, app layer that zooms out of its icon, stacked app
+//! switcher, Notification Center, Control Center and an action sheet.
+//! Everything is stacked inside one root `TouchSurface`.
 
+use cosmic::iced::font::Weight;
 use cosmic::iced::gradient::Linear;
 use cosmic::iced::widget::{opaque, stack};
 use cosmic::iced::{Alignment, Background, Border, Color, Gradient, Length, Radians, Shadow, Size, Vector};
 use cosmic::widget::{self, button, column, container, mouse_area, row, text};
-use cosmic::{Element, font, theme};
+use cosmic::{Element, theme};
 
 use crate::apps::{self, AppKind};
-use crate::gesture::Edge;
 use crate::icons;
-use crate::shell::{App, INDICATOR_H, Message, PAGES, Qs, STATUS_H};
+use crate::ios::{self, Palette, alpha, hex, t};
+use crate::shell::{App, INDICATOR_H, Message, PAGES, PanelKind, Qs, STATUS_H};
 use crate::touch::touch_surface;
-use crate::widgets::transform;
+use crate::widgets::{pill_slider, transform};
 
+/// Wallpapers: three-stop gradients layered with a soft diagonal glow.
 pub const WALLPAPERS: [((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)); 3] = [
-    ((0x1b, 0x2a, 0x5c), (0x4b, 0x2d, 0x7a), (0xd9, 0x7a, 0x6c)),
-    ((0x0b, 0x3b, 0x47), (0x1f, 0x6f, 0x78), (0xe8, 0xb0, 0x6a)),
-    ((0x14, 0x15, 0x1c), (0x2a, 0x2f, 0x45), (0x5f, 0x8f, 0xb8)),
+    ((0x0f, 0x1c, 0x4d), (0x5b, 0x2a, 0x86), (0xff, 0x8a, 0x5b)),
+    ((0x06, 0x3a, 0x4f), (0x0f, 0x7c, 0x8c), (0xf6, 0xc4, 0x6b)),
+    ((0x1a, 0x1a, 0x2e), (0x3d, 0x2c, 0x5e), (0xe0, 0x5d, 0x8b)),
 ];
 
-const DOCK_H: f32 = 96.0;
-const DOTS_H: f32 = 22.0;
 pub const WHITE: Color = Color::WHITE;
+pub const HOME_GRID: [AppKind; 3] = [AppKind::TouchLab, AppKind::Calculator, AppKind::Clock];
+
+const ICON: f32 = 62.0;
+const SIDE: f32 = 27.0;
+const PILL_H: f32 = 40.0;
+const DOCK_H: f32 = 92.0;
+const DOCK_BOTTOM: f32 = 12.0;
+const ISLAND: Size = Size::new(124.0, 36.0);
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color {
     Color::from_rgb8(r, g, b)
@@ -33,9 +42,9 @@ pub fn wallpaper(i: usize) -> theme::Container<'static> {
     let (a, b, c) = WALLPAPERS[i];
     theme::Container::custom(move |_| container::Style {
         background: Some(Background::Gradient(Gradient::Linear(
-            Linear::new(Radians(std::f32::consts::PI * 0.92))
+            Linear::new(Radians(std::f32::consts::PI * 0.85))
                 .add_stop(0.0, rgb(a))
-                .add_stop(0.6, rgb(b))
+                .add_stop(0.55, rgb(b))
                 .add_stop(1.0, rgb(c)),
         ))),
         text_color: Some(WHITE),
@@ -44,53 +53,82 @@ pub fn wallpaper(i: usize) -> theme::Container<'static> {
     })
 }
 
+/// A diagonal light streak over the wallpaper, for depth.
+fn wallpaper_glow() -> Element<'static, Message> {
+    container(widget::space::horizontal())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .class(theme::Container::custom(|_| container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(
+                Linear::new(Radians(std::f32::consts::PI * 0.25))
+                    .add_stop(0.0, Color::TRANSPARENT)
+                    .add_stop(0.45, Color::from_rgba(1.0, 1.0, 1.0, 0.10))
+                    .add_stop(0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.0))
+                    .add_stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.25)),
+            ))),
+            ..Default::default()
+        }))
+        .into()
+}
+
+fn wallpaper_layer<'a>(app: &App, content: Element<'a, Message>) -> Element<'a, Message> {
+    container(stack![wallpaper_glow(), content])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .class(wallpaper(app.wallpaper))
+        .into()
+}
+
 pub fn fill(color: Color, radius: f32) -> theme::Container<'static> {
-    theme::Container::custom(move |_| container::Style {
-        background: Some(color.into()),
-        border: Border { radius: radius.into(), ..Default::default() },
-        ..Default::default()
-    })
+    ios::solid(color, radius)
 }
 
 pub fn on_bg(app: &App) -> Color {
-    app.theme().cosmic().on_bg_color().into()
+    ios::palette(app).label
 }
 
 pub fn accent(app: &App) -> Color {
     app.theme().cosmic().accent_color().into()
 }
 
+fn spacer(h: f32) -> Element<'static, Message> {
+    widget::space::vertical().height(Length::Fixed(h)).into()
+}
+
+// ---------------------------------------------------------------------------
+// Root
+
 pub fn root(app: &App) -> Element<'_, Message> {
     let mut layers: Vec<Element<'_, Message>> = vec![home_layer(app)];
 
-    if app.current.is_some() && app.app_t.v > 0.01 && app.switcher_t.v < 0.98 {
+    if app.current.is_some() && app.app_t.v > 0.005 && app.switcher_t.v < 0.98 {
         layers.push(app_layer(app));
     }
     if app.switcher_t.v > 0.01 {
         layers.push(switcher_layer(app));
     }
-    if let Some((edge, amount, y)) = app.back {
-        layers.push(back_indicator(app, edge, amount, y));
-    }
     if app.panel_t.v > 0.001 {
-        layers.push(panel_layer(app));
+        layers.push(match app.panel_kind {
+            PanelKind::Control => control_center(app),
+            PanelKind::Notifications => notification_center(app),
+        });
     }
     if app.sheet {
-        layers.push(sheet_layer(app));
+        layers.push(action_sheet(app));
     }
     if app.lock_t.v > 0.001 {
         layers.push(lock_layer(app));
     }
     if app.brightness < 0.999 {
-        let a = (1.0 - app.brightness) * 0.85;
         layers.push(
             container(widget::space::horizontal())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .class(fill(Color::from_rgba(0.0, 0.0, 0.0, a), 0.0))
+                .class(fill(Color::from_rgba(0.0, 0.0, 0.0, (1.0 - app.brightness) * 0.85), 0.0))
                 .into(),
         );
     }
+    layers.push(island(app));
 
     touch_surface(stack(layers).width(Length::Fill).height(Length::Fill))
         .accept(app.accept())
@@ -99,37 +137,44 @@ pub fn root(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// The camera cut-out pill at the top of the screen.
+fn island(app: &App) -> Element<'_, Message> {
+    let pill = container(widget::space::horizontal())
+        .width(Length::Fixed(ISLAND.width))
+        .height(Length::Fixed(ISLAND.height))
+        .class(fill(Color::BLACK, ISLAND.height / 2.0));
+    transform(pill).offset((app.size.width - ISLAND.width) / 2.0, 11.0).into()
+}
+
 // ---------------------------------------------------------------------------
 // Bars
 
+/// Status bar with the clock in the left "ear" and indicators in the right.
 pub fn status_bar(app: &App, color: Color) -> Element<'_, Message> {
+    status_bar_with(app, color, t(app.now.format("%H:%M").to_string(), 17.0, Weight::Semibold, color))
+}
+
+fn status_bar_with<'a>(app: &'a App, color: Color, left: Element<'a, Message>) -> Element<'a, Message> {
+    let side = (app.size.width - ISLAND.width) / 2.0;
     let mut right = row![].spacing(6).align_y(Alignment::Center);
     if app.airplane {
-        right = right.push(icons::icon(icons::AIRPLANE, color, 15.0));
+        right = right.push(icons::icon(icons::AIRPLANE, color, 16.0));
     } else {
-        right = right.push(icons::icon(icons::SIGNAL, color, 16.0));
+        right = right.push(widget::svg(icons::handle(icons::IOS_SIGNAL, color, 0.0)).width(19).height(19));
     }
     if app.wifi {
-        right = right.push(icons::icon(icons::WIFI, color, 16.0));
+        right = right.push(widget::svg(icons::handle(icons::IOS_WIFI, color, 2.4)).width(18).height(18));
     }
-    if app.bluetooth {
-        right = right.push(icons::icon(icons::BLUETOOTH, color, 14.0));
-    }
-    right = right
-        .push(widget::svg(icons::handle(&icons::battery(0.87), color, 1.6)).width(24).height(24))
-        .push(text::caption("87%").class(theme::Text::Color(color)));
+    right = right.push(widget::svg(icons::handle(&icons::ios_battery(0.87), color, 1.0)).width(28).height(28));
     container(
         row![
-            text(app.now.format("%H:%M").to_string())
-                .size(15)
-                .font(font::semibold())
-                .class(theme::Text::Color(color)),
-            widget::space::horizontal(),
-            right,
+            container(left).center_x(Length::Fixed(side)),
+            widget::space::horizontal().width(Length::Fixed(ISLAND.width)),
+            container(right).center_x(Length::Fixed(side)),
         ]
         .align_y(Alignment::Center),
     )
-    .padding([0, 24])
+    .padding([8, 0, 0, 0])
     .height(Length::Fixed(STATUS_H))
     .center_y(Length::Fixed(STATUS_H))
     .into()
@@ -138,7 +183,7 @@ pub fn status_bar(app: &App, color: Color) -> Element<'_, Message> {
 fn home_indicator<'a>(color: Color) -> Element<'a, Message> {
     container(
         container(widget::space::horizontal())
-            .width(Length::Fixed(134.0))
+            .width(Length::Fixed(138.0))
             .height(Length::Fixed(5.0))
             .class(fill(color, 3.0)),
     )
@@ -148,192 +193,309 @@ fn home_indicator<'a>(color: Color) -> Element<'a, Message> {
 }
 
 // ---------------------------------------------------------------------------
-// Home
+// Icons and home geometry
 
 pub fn app_tile<'a>(kind: AppKind, size: f32) -> Element<'a, Message> {
-    let (top, bottom) = kind.colors();
-    container(icons::icon(kind.glyph(), WHITE, size * 0.5))
-        .center(Length::Fixed(size))
-        .class(theme::Container::custom(move |_| container::Style {
-            background: Some(Background::Gradient(Gradient::Linear(
-                Linear::new(Radians(std::f32::consts::PI))
-                    .add_stop(0.0, top)
-                    .add_stop(1.0, bottom),
-            ))),
-            border: Border { radius: (size * 0.28).into(), ..Default::default() },
-            shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-                offset: Vector::new(0.0, 3.0),
-                blur_radius: 8.0,
-            },
-            ..Default::default()
-        }))
+    container(icons::app_icon(kind, size))
+        .class(ios::shadow(size * 0.225, 0.25, 10.0))
         .into()
 }
 
+/// Icon + label button used on the home screen, App Library and desktop.
 pub fn launcher<'a>(kind: AppKind, label: bool) -> Element<'a, Message> {
-    let mut col = column![app_tile(kind, 60.0)].spacing(6).align_x(Alignment::Center);
+    launcher_sized(kind, label, ICON)
+}
+
+fn launcher_sized<'a>(kind: AppKind, label: bool, size: f32) -> Element<'a, Message> {
+    let mut col = column![app_tile(kind, size)].spacing(6).align_x(Alignment::Center);
     if label {
-        col = col.push(text::caption(kind.name()).class(theme::Text::Color(WHITE)));
+        col = col.push(t(kind.name(), 12.0, Weight::Normal, WHITE));
     }
     button::custom(col)
         .class(theme::Button::Transparent)
-        .padding(4)
+        .padding(0)
         .on_press(Message::Launch(kind))
         .into()
 }
 
-fn page_apps(app: &App) -> Element<'_, Message> {
-    let cell = app.size.width / 4.0;
-    let mut grid = column![].spacing(18);
-    for chunk in AppKind::ALL.chunks(4) {
-        let mut r = row![];
-        for k in chunk {
-            r = r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)));
-        }
-        grid = grid.push(r);
-    }
-    container(grid).padding([18, 0]).width(Length::Fixed(app.size.width)).into()
+struct Geo {
+    /// Spacing between icon columns.
+    sp: f32,
+    /// Square widget size (2×2).
+    ws: f32,
+    pages_h: f32,
+    dock_sp: f32,
 }
 
-fn glass<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content)
-        .padding(18)
-        .width(Length::Fill)
+fn geo(app: &App) -> Geo {
+    let (w, h) = (app.size.width, app.size.height);
+    let sp = ((w - 2.0 * SIDE - 4.0 * ICON) / 3.0).max(8.0);
+    let dock_sp = ((w - 24.0 - 30.0 - 4.0 * ICON) / 3.0).max(4.0);
+    Geo {
+        sp,
+        ws: 2.0 * ICON + sp,
+        pages_h: (h - STATUS_H - PILL_H - DOCK_H - DOCK_BOTTOM).max(0.0),
+        dock_sp,
+    }
+}
+
+/// Where `kind`'s icon is on the home screen: (centre x, centre y, size).
+/// Apps zoom out of (and back into) this rectangle.
+pub fn icon_frame(app: &App, kind: AppKind) -> Option<(f32, f32, f32)> {
+    let g = geo(app);
+    let (w, h) = (app.size.width, app.size.height);
+    if let Some(i) = AppKind::DOCK.iter().position(|k| *k == kind) {
+        let x = 12.0 + 15.0 + ICON / 2.0 + i as f32 * (ICON + g.dock_sp);
+        let y = h - DOCK_BOTTOM - DOCK_H / 2.0;
+        return Some((x, y, ICON));
+    }
+    let i = HOME_GRID.iter().position(|k| *k == kind)?;
+    let x = SIDE + ICON / 2.0 + i as f32 * (ICON + g.sp) - app.page_t.v * w;
+    let y = STATUS_H + 10.0 + g.ws + 22.0 + 20.0 + ICON / 2.0;
+    Some((x, y, ICON))
+}
+
+// ---------------------------------------------------------------------------
+// Home
+
+fn widget_label<'a>(s: &'a str) -> Element<'a, Message> {
+    container(t(s, 12.0, Weight::Normal, WHITE)).center_x(Length::Fill).center_y(Length::Fixed(22.0)).into()
+}
+
+fn calendar_widget(app: &App, size: f32) -> Element<'_, Message> {
+    let p = Palette::new(false);
+    container(
+        column![
+            t(app.now.format("%A").to_string().to_uppercase(), 12.0, Weight::Semibold, p.red),
+            t(app.now.format("%-d").to_string(), 46.0, Weight::Light, p.label),
+            widget::space::vertical(),
+            t("No events today", 13.0, Weight::Normal, p.secondary),
+        ]
+        .spacing(0),
+    )
+    .padding(16)
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .class(theme::Container::custom(|_| container::Style {
+        background: Some(WHITE.into()),
+        border: Border { radius: 22.0.into(), ..Default::default() },
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.25), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
+        ..Default::default()
+    }))
+    .into()
+}
+
+fn clock_widget(app: &App, size: f32) -> Element<'_, Message> {
+    use chrono::Timelike;
+    let n = app.now;
+    container(widget::svg(icons::analog_clock(n.hour(), n.minute(), n.second())).width(size - 26.0).height(size - 26.0))
+        .center(Length::Fixed(size))
         .class(theme::Container::custom(|_| container::Style {
-            background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.13).into()),
-            border: Border {
-                radius: 24.0.into(),
-                width: 1.0,
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
-            },
-            text_color: Some(WHITE),
+            background: Some(hex(0x1c1c1e).into()),
+            border: Border { radius: 22.0.into(), ..Default::default() },
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
             ..Default::default()
         }))
         .into()
 }
 
-fn page_widgets(app: &App) -> Element<'_, Message> {
-    let clock = glass(
+fn tips_widget<'a>(width: f32, height: f32) -> Element<'a, Message> {
+    let line = |a: &'a str, b: &'a str| -> Element<'a, Message> {
+        row![t(a, 13.0, Weight::Semibold, WHITE), widget::space::horizontal(), t(b, 13.0, Weight::Normal, alpha(WHITE, 0.75))].into()
+    };
+    container(
         column![
-            text(app.now.format("%H:%M").to_string()).size(64).font(font::light()),
-            text::title4(app.now.format("%A, %B %e").to_string()),
+            t("GESTURES", 12.0, Weight::Semibold, alpha(WHITE, 0.7)),
+            line("Swipe up from bottom", "Home · pause for apps"),
+            line("Pull down, top right", "Control Center"),
+            line("Pull down, top left", "Notifications"),
+            line("Swipe from left edge", "Back"),
+            line("Three fingers ←→", "Switch apps"),
+            line("Touch and hold", "Edit home"),
         ]
-        .spacing(2),
-    );
-    let tips = glass(
+        .spacing(5),
+    )
+    .padding(16)
+    .width(Length::Fixed(width))
+    .height(Length::Fixed(height))
+    .class(ios::material(0.16, 22.0))
+    .into()
+}
+
+fn page_home(app: &App) -> Element<'_, Message> {
+    let g = geo(app);
+    let cell = ICON + g.sp;
+    let widgets = row![
+        column![calendar_widget(app, g.ws), widget_label("Calendar")],
+        column![clock_widget(app, g.ws), widget_label("Clock")],
+    ]
+    .spacing(g.sp);
+    let apps = HOME_GRID.iter().fold(row![], |r, k| {
+        r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)))
+    });
+    let tips_w = app.size.width - 2.0 * SIDE;
+    let tips_h = (g.pages_h - 10.0 - g.ws - 22.0 - 20.0 - 84.0 - 20.0 - 16.0).clamp(0.0, g.ws * 1.25);
+    column![
+        container(widgets).padding([0.0, g.sp / 2.0]),
+        apps,
+        container(tips_widget(tips_w, tips_h)).padding([0.0, g.sp / 2.0]),
+    ]
+    .spacing(20)
+    .padding([10.0, SIDE - g.sp / 2.0, 0.0, SIDE - g.sp / 2.0])
+    .width(Length::Fixed(app.size.width))
+    .into()
+}
+
+/// The App Library: apps grouped into category folders.
+fn page_library(app: &App) -> Element<'_, Message> {
+    let g = geo(app);
+    let folder = |title: &'static str, kinds: &[AppKind]| -> Element<'_, Message> {
+        let mini = (g.ws - 3.0 * 14.0) / 2.0;
+        let mut grid = column![].spacing(14);
+        for pair in kinds.chunks(2) {
+            let mut r = row![].spacing(14);
+            for k in pair {
+                r = r.push(launcher_sized(*k, false, mini));
+            }
+            grid = grid.push(r);
+        }
         column![
-            text::heading("Gestures"),
-            text::caption("↑ from bottom — home · pause for open apps"),
-            text::caption("↓ from top — quick settings"),
-            text::caption("→ from a side — back"),
-            text::caption("three fingers ←→ — switch apps"),
-            text::caption("pinch in — app overview"),
-            text::caption("touch & hold — home options"),
+            container(grid).padding(14).width(Length::Fixed(g.ws)).height(Length::Fixed(g.ws)).class(ios::material(0.18, 26.0)),
+            widget_label(title),
         ]
-        .spacing(4),
-    );
-    let running = glass(
-        column![
-            text::heading("Running"),
-            text::caption(if app.running.is_empty() {
-                "No open apps".to_string()
-            } else {
-                app.running.iter().map(|k| k.name()).collect::<Vec<_>>().join(" · ")
-            }),
+        .into()
+    };
+    let search = container(
+        row![
+            icons::icon(icons::SEARCH, alpha(WHITE, 0.75), 18.0),
+            t("App Library", 17.0, Weight::Normal, alpha(WHITE, 0.75)),
         ]
-        .spacing(4),
-    );
-    container(column![clock, tips, running].spacing(14))
-        .padding([18, 20])
-        .width(Length::Fixed(app.size.width))
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([0, 12])
+    .center_y(Length::Fixed(38.0))
+    .width(Length::Fill)
+    .class(ios::material(0.18, 12.0));
+    column![
+        search,
+        row![
+            folder("Utilities", &[AppKind::Calculator, AppKind::Clock, AppKind::Files, AppKind::Terminal]),
+            folder("Creativity", &[AppKind::Photos, AppKind::TouchLab]),
+        ]
+        .spacing(g.sp),
+        row![
+            folder("System", &[AppKind::Settings]),
+            folder("Recently Added", &[AppKind::TouchLab, AppKind::Photos, AppKind::Terminal, AppKind::Clock]),
+        ]
+        .spacing(g.sp),
+    ]
+    .spacing(14)
+    .padding([10.0, SIDE])
+    .width(Length::Fixed(app.size.width))
+    .into()
+}
+
+/// "Search" pill when idle, page dots while swiping.
+fn page_pill(app: &App) -> Element<'_, Message> {
+    let swiping = app.page_t.moving() || app.home_axis.is_some();
+    let inner: Element<'_, Message> = if swiping {
+        let mut r = row![].spacing(9).align_y(Alignment::Center);
+        for i in 0..PAGES {
+            let near = 1.0 - (app.page_t.v - i as f32).abs().min(1.0);
+            r = r.push(
+                container(widget::space::horizontal())
+                    .width(Length::Fixed(7.0))
+                    .height(Length::Fixed(7.0))
+                    .class(fill(Color::from_rgba(1.0, 1.0, 1.0, 0.35 + 0.65 * near), 3.5)),
+            );
+        }
+        r.into()
+    } else {
+        row![icons::icon(icons::SEARCH, WHITE, 13.0), t("Search", 13.0, Weight::Semibold, WHITE)]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into()
+    };
+    container(container(inner).padding([7, 14]).class(ios::material(0.2, 16.0)))
+        .center_x(Length::Fill)
+        .center_y(Length::Fixed(PILL_H))
         .into()
 }
 
-fn page_dots(app: &App) -> Element<'_, Message> {
-    let mut r = row![].spacing(8);
-    for i in 0..PAGES {
-        let near = 1.0 - (app.page_t.v - i as f32).abs().min(1.0);
-        let w = 7.0 + 10.0 * near;
-        r = r.push(
-            container(widget::space::horizontal())
-                .width(Length::Fixed(w))
-                .height(Length::Fixed(7.0))
-                .class(fill(Color::from_rgba(1.0, 1.0, 1.0, 0.45 + 0.5 * near), 4.0)),
-        );
-    }
-    container(r).center_x(Length::Fill).center_y(Length::Fixed(DOTS_H)).into()
-}
-
-fn dock(_app: &App) -> Element<'_, Message> {
+fn dock(app: &App) -> Element<'_, Message> {
+    let g = geo(app);
+    let cell = ICON + g.dock_sp;
     let r = AppKind::DOCK
         .iter()
-        .fold(row![].spacing(8), |r, k| r.push(launcher(*k, false)));
+        .fold(row![], |r, k| r.push(container(launcher(*k, false)).center_x(Length::Fixed(cell))));
     container(
         container(r)
-            .padding([8, 12])
-            .class(theme::Container::custom(|_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.16).into()),
-                border: Border {
-                    radius: 30.0.into(),
-                    width: 1.0,
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.2),
-                },
-                ..Default::default()
-            })),
+            .padding([0.0, 15.0 - g.dock_sp / 2.0])
+            .center_y(Length::Fixed(DOCK_H))
+            .width(Length::Fill)
+            .class(ios::material(0.2, 34.0)),
     )
-    .center_x(Length::Fill)
-    .center_y(Length::Fixed(DOCK_H))
+    .padding([0, 12])
     .into()
 }
 
 fn home_layer(app: &App) -> Element<'_, Message> {
     let (w, h) = (app.size.width, app.size.height);
-    let pages_h = (h - STATUS_H - DOTS_H - DOCK_H - INDICATOR_H).max(0.0);
-    let pages = transform(row![page_apps(app), page_widgets(app)])
-        .size(Length::Fill, Length::Fixed(pages_h))
-        .inner(Size::new(w * PAGES as f32, pages_h))
+    let g = geo(app);
+    let pages = transform(row![page_home(app), page_library(app)])
+        .size(Length::Fill, Length::Fixed(g.pages_h))
+        .inner(Size::new(w * PAGES as f32, g.pages_h))
         .offset(-app.page_t.v * w, 0.0);
 
-    let content = column![
-        status_bar(app, WHITE),
-        pages,
-        page_dots(app),
-        dock(app),
-        home_indicator(Color::from_rgba(1.0, 1.0, 1.0, 0.8)),
-    ];
-    let s = app.home_scale.v;
-    let content = transform(content)
-        .scale(s)
-        .offset(w * (1.0 - s) / 2.0, h * (1.0 - s) / 2.0);
-
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .class(wallpaper(app.wallpaper))
-        .into()
+    let content = column![status_bar(app, WHITE), pages, page_pill(app), dock(app), spacer(DOCK_BOTTOM)];
+    // The home screen zooms slightly as an app opens over it.
+    let zoom = if app.current.is_some() { 1.0 + 0.07 * app.app_t.v.clamp(0.0, 1.0) } else { 1.0 };
+    let s = app.home_scale.v * zoom;
+    let s = if (s - 1.0).abs() < 1e-3 { 1.0 } else { s };
+    let content = transform(content).scale(s).offset(w * (1.0 - s) / 2.0, h * (1.0 - s) / 2.0);
+    wallpaper_layer(app, content.into())
 }
 
 // ---------------------------------------------------------------------------
 // Apps
 
-/// A full-screen app: themed status bar, the app itself, home indicator.
-pub fn app_screen(app: &App, kind: AppKind) -> Element<'_, Message> {
-    let fg = on_bg(app);
+fn dark_app(kind: AppKind) -> bool {
+    matches!(kind, AppKind::Calculator | AppKind::Clock | AppKind::Photos | AppKind::Terminal)
+}
+
+/// A full-screen app with status bar and home indicator. `radius` is the
+/// corner radius in unscaled pixels (for zoom animations and cards).
+pub fn app_screen(app: &App, kind: AppKind, radius: f32) -> Element<'_, Message> {
+    let p = ios::palette(app);
+    let dark = dark_app(kind);
+    let fg = if dark { WHITE } else { p.label };
+    let bg = if dark {
+        Color::BLACK
+    } else if matches!(kind, AppKind::Settings | AppKind::Files | AppKind::TouchLab) {
+        p.grouped_bg
+    } else {
+        p.bg
+    };
     container(column![
         status_bar(app, fg),
         container(apps::view(app, kind)).height(Length::Fill),
-        home_indicator(Color { a: 0.6, ..fg }),
+        home_indicator(fg),
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .class(theme::Container::custom(|t| container::Style {
-        background: Some(Color::from(t.cosmic().bg_color()).into()),
-        text_color: Some(t.cosmic().on_bg_color().into()),
-        icon_color: Some(t.cosmic().on_bg_color().into()),
+    .class(theme::Container::custom(move |_| container::Style {
+        background: Some(bg.into()),
+        text_color: Some(fg),
+        icon_color: Some(fg),
+        border: Border { radius: radius.into(), ..Default::default() },
         ..Default::default()
     }))
     .into()
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 fn app_layer(app: &App) -> Element<'_, Message> {
@@ -341,239 +503,375 @@ fn app_layer(app: &App) -> Element<'_, Message> {
         return widget::space::horizontal().into();
     };
     let (w, h) = (app.size.width, app.size.height);
-    let s = app.app_t.v.clamp(0.05, 1.0);
-    let ox = w * (1.0 - s) / 2.0 + app.home_drag_x + app.swipe3;
-    let oy = h * (1.0 - s) * 0.42;
-    let mut t = transform(app_screen(app, kind)).offset(ox, oy).scale(s);
-    if s < 0.999 {
-        t = t.card(34.0 * s);
+    let t = app.app_t.v.clamp(0.0, 1.06);
+    let (fx, fy, fs) = icon_frame(app, kind).unwrap_or((w / 2.0, h / 2.0, w * 0.3));
+    // Zoom from the icon's rectangle to full screen.
+    let s = lerp(fs / w, 1.0, t).max(0.02);
+    let cx = lerp(fx, w / 2.0, t) + app.home_drag_x + app.swipe3 + app.back_x.v;
+    let cy = lerp(fy, h / 2.0, t) + app.home_drag_y;
+    let radius = (1.0 - t).clamp(0.0, 1.0) * 90.0 + if app.back_x.v.abs() > 0.5 { 0.0 } else { 0.0 };
+    let full = s > 0.999 && app.back_x.v.abs() < 0.5 && app.swipe3 == 0.0;
+    let mut card = transform(app_screen(app, kind, radius)).offset(cx - w * s / 2.0, cy - h * s / 2.0).scale(if full { 1.0 } else { s });
+    if !full {
+        card = card.card(radius * s);
     }
-    t.into()
+    // Cross-fade the icon over the shrinking card.
+    let fade = (1.0 - t * 2.2).clamp(0.0, 1.0);
+    if fade > 0.01 {
+        let size = w * s;
+        let icon = transform(icons::app_icon_faded(kind, size, fade)).offset(cx - size / 2.0, cy - size / 2.0);
+        return stack![card, icon].into();
+    }
+    card.into()
 }
 
 fn switcher_layer(app: &App) -> Element<'_, Message> {
     let (w, h) = (app.size.width, app.size.height);
-    let t = app.switcher_t.v;
-    let (cw, ch, gap) = app.card_geometry();
+    let tv = app.switcher_t.v.clamp(0.0, 1.0);
+    let (cw, ch, _) = app.card_geometry();
+    let scale = cw / w;
     let mut layers: Vec<Element<'_, Message>> = vec![
         container(widget::space::horizontal())
             .width(Length::Fill)
             .height(Length::Fill)
-            .class(fill(Color::from_rgba(0.02, 0.02, 0.05, 0.6 * t), 0.0))
+            .class(fill(Color::from_rgba(0.0, 0.0, 0.0, 0.72 * tv), 0.0))
             .into(),
     ];
-    let top = (h - ch) / 2.0 - 34.0 + (1.0 - t) * 120.0;
+    let top = app.card_top() + (1.0 - tv) * 90.0;
     for (i, kind) in app.running.iter().enumerate() {
-        let cx = w / 2.0 + (i as f32 - app.sw_scroll.v) * (cw + gap);
+        let cx = app.card_x(i);
         if cx + cw < -w || cx - cw > 2.0 * w {
             continue;
         }
         let dy = if app.sw_card == Some(i) { app.sw_dismiss } else { 0.0 };
         let card = column![
-            row![app_tile(*kind, 26.0), text::heading(kind.name()).class(theme::Text::Color(WHITE))]
+            row![app_tile(*kind, 30.0), t(kind.name(), 15.0, Weight::Semibold, WHITE)]
                 .spacing(8)
                 .align_y(Alignment::Center)
-                .height(Length::Fixed(34.0)),
-            transform(app_screen(app, *kind))
+                .height(Length::Fixed(40.0)),
+            transform(app_screen(app, *kind, 54.0))
                 .size(Length::Fixed(cw), Length::Fixed(ch))
                 .inner(Size::new(w, h))
-                .scale(cw / w)
-                .card(22.0),
-        ]
-        .spacing(0);
-        layers.push(transform(card).offset(cx - cw / 2.0, top + dy).into());
+                .scale(scale)
+                .card(54.0 * scale),
+        ];
+        layers.push(transform(card).offset(cx - cw / 2.0, top - 40.0 + dy).into());
     }
-    let hint = container(text::caption("Swipe a card up to close it · tap to open").class(theme::Text::Color(
-        Color::from_rgba(1.0, 1.0, 1.0, 0.7 * t),
-    )))
-    .center_x(Length::Fill)
-    .align_bottom(Length::Fill)
-    .padding([0, 0, 34, 0]);
-    layers.push(hint.into());
     stack(layers).width(Length::Fill).height(Length::Fill).into()
 }
 
-fn back_indicator(app: &App, edge: Edge, amount: f32, y: f32) -> Element<'_, Message> {
-    let p = (amount / 70.0).min(1.0);
-    let bw = 18.0 + 26.0 * p;
-    let x = if edge == Edge::Left { -8.0 } else { app.size.width - bw + 8.0 };
-    let alpha = 0.35 + 0.55 * p;
-    let bubble = container(icons::icon(icons::BACK, WHITE, 18.0 * p.max(0.3)))
-        .center_x(Length::Fixed(bw))
-        .center_y(Length::Fixed(64.0))
-        .class(fill(Color::from_rgba(0.0, 0.0, 0.0, alpha), 32.0));
-    transform(bubble).offset(x, y - 32.0).into()
-}
-
 // ---------------------------------------------------------------------------
-// Quick settings (COSMIC applet-style)
+// Notifications
 
-pub fn qs_tile<'a>(app: &App, q: Qs, glyph: &'a str, label: &'a str, on: bool) -> Element<'a, Message> {
-    let acc = accent(app);
-    let fg_on = Color::from_rgb8(0x10, 0x12, 0x16);
-    let fg = if on { fg_on } else { on_bg(app) };
-    let style = move |t: &cosmic::Theme, pressed: bool| {
-        let mut s = button::Style::new();
-        let base: Color = if on { acc } else { t.cosmic().primary_component_color().into() };
-        s.background = Some(if pressed { Color { a: 0.75, ..base } } else { base }.into());
-        s.border_radius = 20.0.into();
-        s.text_color = Some(if on { fg_on } else { t.cosmic().on_bg_color().into() });
-        s
-    };
-    button::custom(
-        column![icons::icon(glyph, fg, 24.0), text::caption(label)]
-            .spacing(6)
-            .align_x(Alignment::Center)
-            .width(Length::Fill),
+fn notification_card<'a>(app: &'a App, title: &'a str, body: &'a str, light: bool) -> Element<'a, Message> {
+    let p = Palette::new(!light);
+    let (fg, sub) = if light { (hex(0x000000), alpha(hex(0x3c3c43), 0.7)) } else { (WHITE, alpha(WHITE, 0.7)) };
+    let kind = if title.starts_with("Terminal") { AppKind::Terminal } else { AppKind::Settings };
+    let _ = (app, p);
+    container(
+        row![
+            app_tile(kind, 38.0),
+            column![
+                row![t(title, 15.0, Weight::Semibold, fg), widget::space::horizontal(), t("now", 13.0, Weight::Normal, sub)],
+                t(body, 15.0, Weight::Normal, fg),
+            ]
+            .spacing(2),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
     )
+    .padding(14)
     .width(Length::Fill)
-    .padding([14, 4])
-    .class(theme::Button::Custom {
-        active: Box::new(move |_, t| style(t, false)),
-        disabled: Box::new(move |t| style(t, false)),
-        hovered: Box::new(move |_, t| style(t, false)),
-        pressed: Box::new(move |_, t| style(t, true)),
-    })
-    .on_press(Message::Toggle(q))
+    .class(theme::Container::custom(move |_| container::Style {
+        background: Some(if light { Color::from_rgba(1.0, 1.0, 1.0, 0.72) } else { Color::from_rgba(0.12, 0.12, 0.14, 0.55) }.into()),
+        border: Border { radius: 22.0.into(), ..Default::default() },
+        ..Default::default()
+    }))
     .into()
 }
 
-fn panel_layer(app: &App) -> Element<'_, Message> {
-    let t = app.panel_t.v;
-    let ph = app.panel_h();
-    let fg = on_bg(app);
+fn round_button<'a>(glyph: &'a str, on: bool, msg: Message) -> Element<'a, Message> {
+    let (bg, fg) = if on { (WHITE, Color::BLACK) } else { (Color::from_rgba(0.0, 0.0, 0.0, 0.32), WHITE) };
+    ios::flat(
+        container(icons::icon(glyph, fg, 22.0)).center(Length::Fixed(50.0)),
+        bg,
+        alpha(bg, 0.6),
+        25.0,
+        msg,
+    )
+    .into()
+}
 
-    let tiles = column![
-        row![
-            qs_tile(app, Qs::Wifi, icons::WIFI, "Wi-Fi", app.wifi),
-            qs_tile(app, Qs::Bluetooth, icons::BLUETOOTH, "Bluetooth", app.bluetooth),
-            qs_tile(app, Qs::Airplane, icons::AIRPLANE, "Airplane", app.airplane),
-        ]
-        .spacing(10),
-        row![
-            qs_tile(app, Qs::Dark, icons::MOON, "Dark style", app.dark),
-            qs_tile(app, Qs::Touches, icons::TOUCH, "Show touches", app.show_touches),
-            qs_tile(app, Qs::Dnd, icons::BELL_OFF, "Do not disturb", app.dnd),
-        ]
-        .spacing(10),
-        qs_tile(app, Qs::Desktop, icons::DESKTOP, "Desktop mode", false),
-    ]
-    .spacing(10);
+pub fn lock_layer(app: &App) -> Element<'_, Message> {
+    let h = app.size.height;
+    let mut notes = column![].spacing(8);
+    for (title, body) in app.notifications.iter().take(3) {
+        notes = notes.push(notification_card(app, title, body, !app.dark));
+    }
+    let content = column![
+        status_bar_with(app, WHITE, t("COSMIC", 15.0, Weight::Semibold, WHITE)),
+        container(icons::icon(icons::LOCK, WHITE, 20.0)).center_x(Length::Fill),
+        spacer(6.0),
+        container(t(app.now.format("%A %-d %B").to_string(), 21.0, Weight::Semibold, alpha(WHITE, 0.9))).center_x(Length::Fill),
+        container(text(app.now.format("%H:%M").to_string()).size(96).font(ios::font(Weight::Bold)).class(theme::Text::Color(alpha(WHITE, 0.95))))
+            .center_x(Length::Fill),
+        widget::space::vertical(),
+        container(notes).padding([0, 10]),
+        spacer(18.0),
+        row![round_button(icons::FLASHLIGHT, app.torch, Message::Torch), widget::space::horizontal(), round_button(icons::CAMERA, false, Message::LockCamera)]
+            .padding([0, 44]),
+        spacer(12.0),
+        container(t("Swipe up to open", 13.0, Weight::Normal, alpha(WHITE, 0.6))).center_x(Length::Fill),
+        home_indicator(WHITE),
+    ];
+    // Torch: brighten the screen like a flashlight.
+    // (Always a full-size layer: a stack takes its size from the first one.)
+    let torch: Element<'_, Message> = container(widget::space::horizontal())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .class(fill(Color::from_rgba(1.0, 1.0, 0.95, if app.torch { 0.18 } else { 0.0 }), 0.0))
+        .into();
+    let screen = wallpaper_layer(app, stack![torch, content].into());
+    opaque(transform(screen).offset(0.0, -(1.0 - app.lock_t.v) * h)).into()
+}
 
-    let sliders = column![
-        row![
-            icons::icon(icons::SUN, fg, 20.0),
-            widget::slider(0.2..=1.0, app.brightness, Message::Brightness).step(0.01_f32),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
-        row![
-            icons::icon(icons::VOLUME, fg, 20.0),
-            widget::slider(0.0..=1.0, app.volume, Message::Volume).step(0.01_f32),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(14);
-
+fn notification_center(app: &App) -> Element<'_, Message> {
+    let h = app.size.height;
+    let tv = app.panel_t.v;
     let mut notes = column![].spacing(8);
     if app.notifications.is_empty() {
-        notes = notes.push(text::caption("No notifications"));
+        notes = notes.push(container(t("No Older Notifications", 15.0, Weight::Normal, alpha(WHITE, 0.7))).center_x(Length::Fill));
     }
     for (title, body) in &app.notifications {
-        notes = notes.push(
-            container(column![text::heading(title.as_str()), text::caption(body.as_str())].spacing(2))
-                .padding(12)
-                .width(Length::Fill)
-                .class(theme::Container::Card),
-        );
+        notes = notes.push(notification_card(app, title, body, !app.dark));
     }
-
-    let card = container(
-        column![
-            status_bar(app, fg),
-            row![
-                text(app.now.format("%H:%M").to_string()).size(46).font(font::light()),
-                column![text::heading(app.now.format("%A").to_string()), text::caption(app.now.format("%B %e").to_string())],
-            ]
-            .spacing(14)
-            .align_y(Alignment::Center),
-            tiles,
-            sliders,
-            row![
-                text::heading("Notifications"),
-                widget::space::horizontal(),
-                button::text("Clear").on_press(Message::ClearNotifications),
-            ]
-            .align_y(Alignment::Center),
-            widget::scrollable(notes).height(Length::Fill),
-            row![
-                button::standard("Lock").on_press(Message::Lock),
-                widget::space::horizontal(),
-                button::standard("Settings").on_press(Message::Launch(AppKind::Settings)),
-            ],
-            home_indicator(Color { a: 0.5, ..fg }),
+    let content = column![
+        status_bar(app, WHITE),
+        spacer(10.0),
+        container(t(app.now.format("%A %-d %B").to_string(), 21.0, Weight::Semibold, alpha(WHITE, 0.9))).center_x(Length::Fill),
+        container(text(app.now.format("%H:%M").to_string()).size(96).font(ios::font(Weight::Bold)).class(theme::Text::Color(WHITE)))
+            .center_x(Length::Fill),
+        spacer(14.0),
+        row![
+            t("Notification Centre", 20.0, Weight::Bold, WHITE),
+            widget::space::horizontal(),
+            ios::flat(
+                container(icons::icon(icons::CLOSE, WHITE, 14.0)).center(Length::Fixed(28.0)),
+                Color::from_rgba(1.0, 1.0, 1.0, 0.22),
+                Color::from_rgba(1.0, 1.0, 1.0, 0.35),
+                14.0,
+                Message::ClearNotifications,
+            ),
         ]
-        .spacing(14)
-        .padding([0, 16, 0, 16]),
+        .align_y(Alignment::Center)
+        .padding([0, 14]),
+        widget::scrollable(container(notes).padding([0, 10])).height(Length::Fill),
+        home_indicator(WHITE),
+    ]
+    .spacing(6);
+    let dim: Element<'_, Message> = container(widget::space::horizontal())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .class(fill(Color::from_rgba(0.0, 0.0, 0.0, 0.25), 0.0))
+        .into();
+    let screen = wallpaper_layer(app, stack![dim, content].into());
+    opaque(transform(screen).offset(0.0, -(1.0 - tv) * h)).into()
+}
+
+// ---------------------------------------------------------------------------
+// Control Center
+
+fn cc_round<'a>(glyph: &'a str, on: bool, color: Color, msg: Message, d: f32) -> Element<'a, Message> {
+    let bg = if on { color } else { Color::from_rgba(0.33, 0.33, 0.36, 1.0) };
+    ios::flat(container(icons::icon(glyph, WHITE, d * 0.44)).center(Length::Fixed(d)), bg, alpha(bg, 0.7), d / 2.0, msg).into()
+}
+
+/// A 1×1 module: rounded square, white when on.
+fn cc_tile<'a>(glyph: &'a str, on: bool, on_color: Color, msg: Message, u: f32) -> Element<'a, Message> {
+    let (bg, fg) = if on { (WHITE, on_color) } else { (Color::from_rgba(0.16, 0.16, 0.18, 0.94), WHITE) };
+    ios::flat(container(icons::icon(glyph, fg, u * 0.36)).center(Length::Fixed(u)), bg, alpha(bg, 0.7), u * 0.3, msg).into()
+}
+
+pub fn qs_tile<'a>(app: &App, q: Qs, glyph: &'a str, label: &'a str, on: bool) -> Element<'a, Message> {
+    let p = ios::palette(app);
+    let (bg, fg) = if on { (p.blue, WHITE) } else { (p.fill, p.label) };
+    ios::flat(
+        column![icons::icon(glyph, fg, 22.0), t(label, 12.0, Weight::Medium, fg)]
+            .spacing(6)
+            .align_x(Alignment::Center)
+            .width(Length::Fill)
+            .padding([12, 4]),
+        bg,
+        alpha(bg, 0.7),
+        16.0,
+        Message::Toggle(q),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(ph))
-    .class(theme::Container::custom(|t| container::Style {
-        background: Some(Color { a: 0.97, ..Color::from(t.cosmic().bg_color()) }.into()),
-        text_color: Some(t.cosmic().on_bg_color().into()),
-        icon_color: Some(t.cosmic().on_bg_color().into()),
-        border: Border {
-            radius: [0.0, 0.0, 30.0, 30.0].into(),
-            ..Default::default()
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.4),
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 30.0,
-        },
-        ..Default::default()
-    }));
+    .into()
+}
 
+fn control_center(app: &App) -> Element<'_, Message> {
+    let (w, h) = (app.size.width, app.size.height);
+    let tv = app.panel_t.v.clamp(0.0, 1.0);
+    let p = ios::palette(app);
+    let (m, u, g, top) = app.cc_grid();
+    let big = 2.0 * u + g;
+    fn module(c: Element<'_, Message>, wd: f32, ht: f32, r: f32) -> Element<'_, Message> {
+        container(c).width(Length::Fixed(wd)).height(Length::Fixed(ht)).class(ios::dark_material(r)).into()
+    }
+
+    let d = (big - 3.0 * 12.0) / 2.0;
+    let connectivity = module(
+        column![
+            row![
+                cc_round(icons::AIRPLANE, app.airplane, p.orange, Message::Toggle(Qs::Airplane), d),
+                cc_round(icons::CELLULAR, !app.airplane, p.green, Message::Toggle(Qs::Airplane), d),
+            ]
+            .spacing(12),
+            row![
+                cc_round(icons::WIFI, app.wifi, p.blue, Message::Toggle(Qs::Wifi), d),
+                cc_round(icons::BLUETOOTH, app.bluetooth, p.blue, Message::Toggle(Qs::Bluetooth), d),
+            ]
+            .spacing(12),
+        ]
+        .spacing(12)
+        .padding(12)
+        .into(),
+        big,
+        big,
+        u * 0.3,
+    );
+    let ctl = |glyph: &'static str, msg: Message| -> Element<'_, Message> {
+        ios::flat(container(widget::svg(icons::handle(glyph, WHITE, 0.0)).width(26).height(26)).center(Length::Fixed(38.0)), Color::TRANSPARENT, Color::from_rgba(1.0, 1.0, 1.0, 0.15), 19.0, msg).into()
+    };
+    let playing = module(
+        column![
+            t(if app.playing { "Ambient Drift" } else { "Not Playing" }, 15.0, Weight::Semibold, WHITE),
+            t(if app.playing { "COSMIC FM" } else { "" }, 13.0, Weight::Normal, alpha(WHITE, 0.6)),
+            widget::space::vertical(),
+            row![
+                ctl(icons::BACKWARD, Message::PlayPause),
+                widget::space::horizontal(),
+                ctl(if app.playing { r#"<rect x="6" y="5" width="4" height="14" rx="1" fill="COLOR"/><rect x="14" y="5" width="4" height="14" rx="1" fill="COLOR"/>"# } else { icons::PLAY }, Message::PlayPause),
+                widget::space::horizontal(),
+                ctl(icons::FORWARD, Message::PlayPause),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .padding(16)
+        .into(),
+        big,
+        big,
+        u * 0.3,
+    );
+
+    let focus_bg = if app.dnd { WHITE } else { Color::from_rgba(0.16, 0.16, 0.18, 0.94) };
+    let focus_fg = if app.dnd { p.indigo } else { WHITE };
+    let focus = ios::flat(
+        container(
+            row![
+                container(icons::icon(icons::MOON, if app.dnd { WHITE } else { WHITE }, 18.0))
+                    .center(Length::Fixed(34.0))
+                    .class(fill(if app.dnd { p.indigo } else { Color::from_rgba(1.0, 1.0, 1.0, 0.22) }, 17.0)),
+                t("Focus", 15.0, Weight::Semibold, if app.dnd { Color::BLACK } else { focus_fg }),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([0, 12])
+        .center_y(Length::Fixed(u))
+        .width(Length::Fixed(big)),
+        focus_bg,
+        alpha(focus_bg, 0.7),
+        u * 0.3,
+        Message::Toggle(Qs::Dnd),
+    );
+    let left_b = column![
+        row![
+            cc_tile(icons::MOON, app.dark, p.indigo, Message::Toggle(Qs::Dark), u),
+            cc_tile(icons::TOUCH, app.show_touches, p.pink, Message::Toggle(Qs::Touches), u),
+        ]
+        .spacing(g),
+        focus,
+    ]
+    .spacing(g);
+    let sun = icons::handle(icons::SUN, WHITE, 2.0);
+    let vol = icons::handle(icons::VOLUME, WHITE, 2.0);
+    let sliders = row![
+        container(pill_slider((app.brightness - 0.2) / 0.8, sun, u * 0.3, |v| Message::Brightness(0.2 + v * 0.8)))
+            .width(Length::Fixed(u))
+            .height(Length::Fixed(big)),
+        container(pill_slider(app.volume, vol, u * 0.3, Message::Volume)).width(Length::Fixed(u)).height(Length::Fixed(big)),
+    ]
+    .spacing(g);
+    let shortcuts = row![
+        cc_tile(icons::FLASHLIGHT, app.torch, p.yellow, Message::Torch, u),
+        cc_tile(icons::LOCK, false, p.blue, Message::Lock, u),
+        cc_tile(icons::DESKTOP, false, p.blue, Message::Toggle(Qs::Desktop), u),
+        cc_tile(icons::CALCULATOR, false, p.orange, Message::Launch(AppKind::Calculator), u),
+    ]
+    .spacing(g);
+
+    let grid = column![row![connectivity, playing].spacing(g), row![left_b, sliders].spacing(g), shortcuts].spacing(g);
+    let content = column![status_bar(app, WHITE), spacer(top - STATUS_H), container(grid).padding([0.0, m])];
+
+    // iOS Control Center fades in while scaling up slightly.
+    let s = lerp(0.9, 1.0, tv);
+    let s = if (s - 1.0).abs() < 1e-3 { 1.0 } else { s };
+    let body = transform(content).scale(s).offset(w * (1.0 - s) / 2.0, h * (1.0 - s) * 0.2 - (1.0 - tv) * 30.0);
     let scrim = mouse_area(
         container(widget::space::horizontal())
             .width(Length::Fill)
             .height(Length::Fill)
-            .class(fill(Color::from_rgba(0.0, 0.0, 0.0, 0.45 * t), 0.0)),
+            .class(fill(Color::from_rgba(0.02, 0.02, 0.04, 0.82 * tv), 0.0)),
     )
     .on_press(Message::ClosePanel);
-
-    opaque(stack![scrim, transform(card).offset(0.0, -(1.0 - t) * ph)]).into()
+    opaque(stack![scrim, body]).into()
 }
 
 // ---------------------------------------------------------------------------
-// Home options sheet (long-press) and lock screen
+// Action sheet (touch and hold the home screen)
 
-fn sheet_layer(app: &App) -> Element<'_, Message> {
-    let card = container(
+fn action_sheet(app: &App) -> Element<'_, Message> {
+    let p = Palette::new(app.dark);
+    let sheet_bg = if app.dark { hex(0x2c2c2e) } else { Color::from_rgba(0.97, 0.97, 0.98, 0.96) };
+    let item = |label: String, msg: Message, color: Color, weight: Weight| -> Element<'_, Message> {
+        ios::flat(
+            container(t(label, 20.0, weight, color)).center_x(Length::Fill).center_y(Length::Fixed(57.0)),
+            Color::TRANSPARENT,
+            alpha(p.label, 0.08),
+            0.0,
+            msg,
+        )
+        .width(Length::Fill)
+        .into()
+    };
+    let sep = || -> Element<'_, Message> {
+        container(widget::space::horizontal()).width(Length::Fill).height(Length::Fixed(0.6)).class(fill(p.separator, 0.0)).into()
+    };
+    let group = container(
         column![
-            text::title4("Home screen"),
-            widget::settings::item("Dark style", widget::toggler(app.dark).on_toggle(|_| Message::Toggle(Qs::Dark))),
-            widget::settings::item(
-                "Show touches",
-                widget::toggler(app.show_touches).on_toggle(|_| Message::Toggle(Qs::Touches)),
+            container(t("Home Screen", 13.0, Weight::Semibold, p.secondary)).center_x(Length::Fill).padding([14, 0]),
+            sep(),
+            item("Change Wallpaper".into(), Message::NextWallpaper, p.blue, Weight::Normal),
+            sep(),
+            item(
+                if app.dark { "Light Appearance".into() } else { "Dark Appearance".into() },
+                Message::Toggle(Qs::Dark),
+                p.blue,
+                Weight::Normal,
             ),
-            row![
-                button::standard("Next wallpaper").on_press(Message::NextWallpaper),
-                widget::space::horizontal(),
-                button::suggested("Done").on_press(Message::DismissSheet),
-            ],
-        ]
-        .spacing(16),
+            sep(),
+            item(
+                if app.show_touches { "Hide Touches".into() } else { "Show Touches".into() },
+                Message::Toggle(Qs::Touches),
+                p.blue,
+                Weight::Normal,
+            ),
+        ],
     )
-    .padding([20, 20, 30, 20])
-    .width(Length::Fill)
-    .class(theme::Container::custom(|t| container::Style {
-        background: Some(Color::from(t.cosmic().bg_color()).into()),
-        text_color: Some(t.cosmic().on_bg_color().into()),
-        border: Border { radius: [28.0, 28.0, 0.0, 0.0].into(), ..Default::default() },
-        ..Default::default()
-    }));
+    .class(fill(sheet_bg, 14.0));
+    let cancel = container(item("Cancel".into(), Message::DismissSheet, p.blue, Weight::Semibold)).class(fill(sheet_bg, 14.0));
     let scrim = mouse_area(
         container(widget::space::horizontal())
             .width(Length::Fill)
@@ -581,28 +879,9 @@ fn sheet_layer(app: &App) -> Element<'_, Message> {
             .class(fill(Color::from_rgba(0.0, 0.0, 0.0, 0.4), 0.0)),
     )
     .on_press(Message::DismissSheet);
-    opaque(stack![scrim, container(card).align_bottom(Length::Fill)]).into()
-}
-
-pub fn lock_layer(app: &App) -> Element<'_, Message> {
-    let h = app.size.height;
-    let n = app.notifications.len();
-    let content = container(
-        column![
-            status_bar(app, WHITE),
-            widget::space::vertical().height(Length::Fixed(70.0)),
-            text(app.now.format("%H:%M").to_string()).size(96).font(font::light()),
-            text::title4(app.now.format("%A, %B %e").to_string()),
-            widget::space::vertical(),
-            text::caption(if n == 0 { String::new() } else { format!("{n} notification(s)") }),
-            text::body("Swipe up to unlock"),
-            home_indicator(WHITE),
-        ]
-        .spacing(8)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .class(wallpaper(app.wallpaper));
-    opaque(transform(content).offset(0.0, -(1.0 - app.lock_t.v) * h)).into()
+    opaque(stack![
+        scrim,
+        container(column![group, cancel].spacing(8).padding([0, 8, 30, 8])).align_bottom(Length::Fill),
+    ])
+    .into()
 }
