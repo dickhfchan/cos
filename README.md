@@ -78,6 +78,24 @@ bookmarks toolbar. A favourites start page is shown when no page is open.
   `cargo run --no-default-features`; the Browser then explains how to enable
   it.
 
+## Store
+
+The **Store** app (home screen) installs and removes apps, in the iOS
+style: Today stories, an Apps list, Search, app pages, and GET → progress
+ring → OPEN buttons.
+
+- **Web apps** (Wikipedia, Hacker News, Lobsters, Servo Blog, MDN, Rust
+  Docs, OpenStreetMap, Weather) get their own icon and open their site in
+  the Browser, switching to their tab if it's already open.
+- **Optional built-in apps** (Photos, Touch Lab, Calculator, Clock) can be
+  removed from their app page and reinstalled. The dock apps, Settings and
+  the Store stay.
+- Installed apps go on the home screen (up to three rows; the gestures
+  card makes room), in the App Library (a Web Apps folder and Recently
+  Added) and in the desktop launcher. The list is saved in
+  `~/.config/cos-mobile/apps`.
+- Nothing is downloaded, so installing is a short animation.
+
 ## Phone ⇄ desktop (convergence)
 
 The same session switches between the phone layout and a COSMIC-style desktop
@@ -119,6 +137,7 @@ natively with per-finger ids.
 | `src/desktop.rs` | Desktop layout: panel, tiled windows, dock, launcher, quick-settings popover |
 | `src/browser.rs` | Servo engine bridge: offscreen rendering and readback, touch/wheel/keyboard → Servo input, navigation, address-bar parsing |
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
+| `src/store.rs` | The Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
 | `src/ios.rs` | iOS-style design layer: system palette, type, switch, segmented control, inset grouped lists, nav bar |
@@ -127,7 +146,7 @@ natively with per-finger ids.
 Debug and launch options (environment variables):
 
 - `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
-  opens a screen directly.
+  opens a screen directly (e.g. `app:store`).
 - `COS_URL=servo.org` loads a page in the Browser at startup; separate
   several with `|` to open them as tabs. `COS_TABS=1` starts in the tab
   overview.

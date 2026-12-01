@@ -178,7 +178,8 @@ fn tiles(app: &App) -> Element<'_, Message> {
 
 fn dock(app: &App) -> Element<'_, Message> {
     let acc = accent(app);
-    let items = AppKind::ALL.iter().fold(row![].spacing(4), |r, k| {
+    let items = app.all_apps().into_iter().fold(row![].spacing(4), |r, k| {
+        let k = &k;
         let running = app.running.contains(k);
         let dot = container(widget::space::horizontal())
             .width(Length::Fixed(if running { 6.0 } else { 0.0 }))
@@ -210,7 +211,7 @@ fn workspace_layer(app: &App) -> Element<'_, Message> {
 }
 
 fn launcher_layer(app: &App) -> Element<'_, Message> {
-    let grid: Vec<Element<'_, Message>> = AppKind::ALL.iter().map(|k| launcher(*k, true)).collect();
+    let grid: Vec<Element<'_, Message>> = app.all_apps().into_iter().map(|k| launcher(k, true)).collect();
     let content = column![
         text::title2("Applications").class(theme::Text::Color(WHITE)),
         container(widget::flex_row(grid)).max_width(640.0),

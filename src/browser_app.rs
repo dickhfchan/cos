@@ -371,6 +371,19 @@ impl App {
         self.browser.swipe_x.set(0.0);
     }
 
+    /// Opens a web app's site: its existing tab if there is one, else a
+    /// new tab (or the engine's first page if it isn't running yet).
+    pub fn browser_launch_web(&mut self, url: &str) {
+        self.browser.tabs_open = false;
+        self.browser.editing = false;
+        #[cfg(feature = "browser")]
+        if let Some(b) = &mut self.browser.engine {
+            b.open_app(url);
+            return;
+        }
+        self.browser.pending_url = Some(url.to_string());
+    }
+
     fn browser_open(&mut self, input: String) -> Task<Message> {
         if input.trim().is_empty() {
             return Task::none();

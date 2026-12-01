@@ -27,10 +27,113 @@ pub enum AppKind {
     Calculator,
     Clock,
     Browser,
+    /// The app store.
+    Store,
+    /// A web app from the store catalog (index into [`WEB_APPS`]); it opens
+    /// in the Browser.
+    Web(u8),
 }
 
+/// A web app the store can install: it gets a home-screen icon and opens
+/// its site in the Browser (reusing its tab).
+pub struct WebApp {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
+    pub subtitle: &'static str,
+    pub category: &'static str,
+    pub about: &'static str,
+    /// Icon gradient (top, bottom).
+    pub colors: (u32, u32),
+    /// White glyph on a 100×100 canvas.
+    pub glyph: &'static str,
+}
+
+pub const WEB_APPS: [WebApp; 8] = [
+    WebApp {
+        id: "wikipedia",
+        name: "Wikipedia",
+        url: "https://en.m.wikipedia.org/",
+        subtitle: "The free encyclopedia",
+        category: "Reference",
+        about: "Millions of articles in hundreds of languages, written and kept up to date by volunteers. Opens the mobile site.",
+        colors: (0x9a9aa0, 0x48484c),
+        glyph: r##"<circle cx="50" cy="50" r="26" fill="none" stroke="#fff" stroke-width="5"/><ellipse cx="50" cy="50" rx="11" ry="26" fill="none" stroke="#fff" stroke-width="4"/><path d="M25 42h50M25 58h50" stroke="#fff" stroke-width="4"/>"##,
+    },
+    WebApp {
+        id: "hackernews",
+        name: "Hacker News",
+        url: "https://news.ycombinator.com/",
+        subtitle: "Tech news and discussion",
+        category: "News",
+        about: "Links and discussion about programming, startups and science, ranked by the community. A light, fast page that Servo renders well.",
+        colors: (0xff9a4d, 0xff5a00),
+        glyph: r##"<path d="M33 28l17 24 17-24M50 52v22" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    },
+    WebApp {
+        id: "lobsters",
+        name: "Lobsters",
+        url: "https://lobste.rs/",
+        subtitle: "Computing-focused community",
+        category: "News",
+        about: "A link aggregator focused on computing, with tags and threaded discussion.",
+        colors: (0xff6b6b, 0xb5121b),
+        glyph: r##"<path d="M26 32a6 6 0 0 1 6-6h36a6 6 0 0 1 6 6v24a6 6 0 0 1-6 6H44L32 72V62a6 6 0 0 1-6-6z" fill="#fff"/>"##,
+    },
+    WebApp {
+        id: "servoblog",
+        name: "Servo Blog",
+        url: "https://servo.org/blog/",
+        subtitle: "News from the Servo project",
+        category: "News",
+        about: "Monthly updates from the team building Servo, the Rust web engine that powers the Browser.",
+        colors: (0x5ad6e6, 0x1e8aa0),
+        glyph: r##"<rect x="26" y="26" width="48" height="48" rx="6" fill="#fff"/><path d="M34 38h32M34 48h32M34 58h20" stroke="#2aa0b8" stroke-width="5" stroke-linecap="round"/>"##,
+    },
+    WebApp {
+        id: "mdn",
+        name: "MDN Web Docs",
+        url: "https://developer.mozilla.org/",
+        subtitle: "Docs for web developers",
+        category: "Developer Tools",
+        about: "References and guides for HTML, CSS, JavaScript and web APIs.",
+        colors: (0x48484a, 0x0b0b0c),
+        glyph: r##"<path d="M38 34L24 50l14 16M62 34l14 16-14 16M55 28L45 72" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    },
+    WebApp {
+        id: "rustdocs",
+        name: "Rust Docs",
+        url: "https://doc.rust-lang.org/std/",
+        subtitle: "The Rust standard library",
+        category: "Developer Tools",
+        about: "API documentation for Rust's standard library: collections, I/O, threads, iterators and more.",
+        colors: (0xf0844a, 0xa33c10),
+        glyph: r##"<path d="M50 34c-7-5-16-6-24-5v38c8-1 17 0 24 5 7-5 16-6 24-5V29c-8-1-17 0-24 5zM50 34v38" stroke="#fff" stroke-width="5" fill="none" stroke-linejoin="round"/>"##,
+    },
+    WebApp {
+        id: "openstreetmap",
+        name: "OpenStreetMap",
+        url: "https://www.openstreetmap.org/",
+        subtitle: "The free wiki world map",
+        category: "Navigation",
+        about: "A map of the world made by a community of mappers. Some interactive features need JavaScript support that Servo is still building.",
+        colors: (0x5fd47a, 0x1f8f3a),
+        glyph: r##"<path d="M50 22a18 18 0 0 1 18 18c0 14-18 36-18 36S32 54 32 40a18 18 0 0 1 18-18z" fill="#fff"/><circle cx="50" cy="40" r="7" fill="#2aa84a"/>"##,
+    },
+    WebApp {
+        id: "weather",
+        name: "Weather",
+        url: "https://wttr.in/",
+        subtitle: "Forecast for where you are",
+        category: "Weather",
+        about: "A three-day forecast from wttr.in, located from your network address.",
+        colors: (0x64d2ff, 0x0a6cff),
+        glyph: r##"<circle cx="42" cy="42" r="12" fill="#ffd60a"/><path d="M36 72a12 12 0 0 1 1-24 16 16 0 0 1 30 4 10 10 0 0 1 1 20z" fill="#fff"/>"##,
+    },
+];
+
 impl AppKind {
-    pub const ALL: [AppKind; 8] = [
+    pub const ALL: [AppKind; 9] = [
         AppKind::Browser,
         AppKind::Files,
         AppKind::Terminal,
@@ -39,6 +142,7 @@ impl AppKind {
         AppKind::TouchLab,
         AppKind::Calculator,
         AppKind::Clock,
+        AppKind::Store,
     ];
     pub const DOCK: [AppKind; 4] = [AppKind::Browser, AppKind::Files, AppKind::Terminal, AppKind::Settings];
 
@@ -52,7 +156,29 @@ impl AppKind {
             AppKind::Calculator => "Calculator",
             AppKind::Clock => "Clock",
             AppKind::Browser => "Browser",
+            AppKind::Store => "Store",
+            AppKind::Web(i) => WEB_APPS[i as usize].name,
         }
+    }
+
+    /// Whether the store can remove (and reinstall) this app.
+    pub fn removable(self) -> bool {
+        matches!(self, AppKind::Photos | AppKind::TouchLab | AppKind::Calculator | AppKind::Clock | AppKind::Web(_))
+    }
+
+    /// Stable id, used to save which apps are installed.
+    pub fn id(self) -> String {
+        match self {
+            AppKind::Web(i) => format!("web:{}", WEB_APPS[i as usize].id),
+            k => k.name().to_lowercase().replace(' ', ""),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<AppKind> {
+        if let Some(w) = id.strip_prefix("web:") {
+            return WEB_APPS.iter().position(|a| a.id == w).map(|i| AppKind::Web(i as u8));
+        }
+        AppKind::ALL.iter().copied().find(|k| k.id() == id)
     }
     /// Icon gradient (top, bottom).
     pub fn colors(self) -> (Color, Color) {
@@ -66,6 +192,11 @@ impl AppKind {
             AppKind::Calculator => (hex(0x3a3a3c), hex(0x111113)),
             AppKind::Clock => (hex(0x2c2c2e), hex(0x050506)),
             AppKind::Browser => (hex(0x5ac8fa), hex(0x0a60ff)),
+            AppKind::Store => (hex(0x8c8cff), hex(0x3a3ad6)),
+            AppKind::Web(i) => {
+                let (a, b) = WEB_APPS[i as usize].colors;
+                (hex(a), hex(b))
+            }
         }
     }
 }
@@ -420,7 +551,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
     let (title, can_back) = title(app, kind);
     match kind {
         // Full-bleed apps without a navigation bar.
-        AppKind::Calculator | AppKind::Photos | AppKind::Browser => body(app, kind),
+        AppKind::Calculator | AppKind::Photos | AppKind::Browser | AppKind::Store | AppKind::Web(_) => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
             let p = if matches!(kind, AppKind::Terminal | AppKind::Clock) { Palette::new(true) } else { p };
@@ -535,6 +666,9 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Calculator => calculator_view(app),
         AppKind::Clock => clock_view(app),
         AppKind::Browser => crate::browser_app::view(app),
+        AppKind::Store => crate::store::view(app),
+        // Web apps run in the Browser and never show on their own.
+        AppKind::Web(_) => crate::browser_app::view(app),
     }
 }
 

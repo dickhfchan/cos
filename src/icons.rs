@@ -172,6 +172,8 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
         AppKind::Clock => clock_face(300.0, 60.0, 160.0),
         AppKind::Browser => compass(),
+        AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
+        AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
     }
 }
 
@@ -187,16 +189,25 @@ fn app_icon_svg(kind: AppKind) -> String {
     )
 }
 
+/// Every app's icon: the built-in apps, then the store's web apps.
 static APP_ICONS: LazyLock<Vec<svg::Handle>> = LazyLock::new(|| {
     AppKind::ALL
         .iter()
-        .map(|k| svg::Handle::from_memory(app_icon_svg(*k).into_bytes()))
+        .copied()
+        .chain((0..crate::apps::WEB_APPS.len()).map(|i| AppKind::Web(i as u8)))
+        .map(|k| svg::Handle::from_memory(app_icon_svg(k).into_bytes()))
         .collect()
 });
 
+fn icon_index(kind: AppKind) -> usize {
+    match kind {
+        AppKind::Web(i) => AppKind::ALL.len() + i as usize,
+        k => AppKind::ALL.iter().position(|a| *a == k).unwrap_or(0),
+    }
+}
+
 pub fn app_icon<'a, M: 'a>(kind: AppKind, size: f32) -> Element<'a, M> {
-    let i = AppKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
-    svg(APP_ICONS[i].clone())
+    svg(APP_ICONS[icon_index(kind)].clone())
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .into()
@@ -235,8 +246,7 @@ pub fn analog_clock(h: u32, m: u32, sec: u32) -> svg::Handle {
 }
 
 pub fn app_icon_faded<'a, M: 'a>(kind: AppKind, size: f32, opacity: f32) -> Element<'a, M> {
-    let i = AppKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
-    svg(APP_ICONS[i].clone())
+    svg(APP_ICONS[icon_index(kind)].clone())
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .opacity(opacity.clamp(0.0, 1.0))

@@ -137,6 +137,7 @@ pub enum Message {
     ToggleQs,
     // Browser (Servo)
     Browser(crate::browser_app::BrowserMsg),
+    Store(crate::store::StoreMsg),
     /// Debug: a rendered screenshot of the window (COS_SHOT).
     Shot(cosmic::iced::window::Screenshot),
     // iOS extras
@@ -230,6 +231,10 @@ pub struct App {
     started: Instant,
     shot_taken: bool,
     pub browser: crate::browser_app::BrowserState,
+    pub store: crate::store::StoreState,
+    /// Home-screen apps (besides the dock), in order; set by the Store
+    /// and saved across restarts.
+    pub installed: Vec<AppKind>,
 
     last_frame: Option<Instant>,
 }
@@ -382,8 +387,8 @@ impl App {
             "sheet" => self.sheet = true,
             s if s.starts_with("app:") => {
                 let name = s[4..].to_lowercase();
-                if let Some(k) = AppKind::ALL.iter().find(|k| k.name().to_lowercase().replace(' ', "") == name) {
-                    self.launch(*k);
+                if let Some(k) = self.all_apps().into_iter().find(|k| k.name().to_lowercase().replace(' ', "") == name) {
+                    self.launch(k);
                     self.app_t.set(1.0);
                 }
             }
@@ -487,6 +492,11 @@ impl App {
     // --- navigation -------------------------------------------------------
 
     pub fn launch(&mut self, kind: AppKind) {
+        // Web apps open their site in the Browser.
+        if let AppKind::Web(i) = kind {
+            self.browser_launch_web(crate::apps::WEB_APPS[i as usize].url);
+            return self.launch(AppKind::Browser);
+        }
         let idx = match self.running.iter().position(|k| *k == kind) {
             Some(i) => i,
             None => {
@@ -532,7 +542,7 @@ impl App {
         self.clear_drags();
     }
 
-    fn close_app(&mut self, idx: usize) {
+    pub(crate) fn close_app(&mut self, idx: usize) {
         if idx >= self.running.len() {
             return;
         }
@@ -552,6 +562,9 @@ impl App {
 
     fn back(&mut self) {
         if self.current_app() == Some(AppKind::Browser) && self.browser_back() {
+            return;
+        }
+        if self.current_app() == Some(AppKind::Store) && self.store_back() {
             return;
         }
         if !self.apps.back(self.current_app()) {
@@ -925,6 +938,8 @@ impl cosmic::Application for App {
             started: Instant::now(),
             shot_taken: false,
             browser: Default::default(),
+            store: Default::default(),
+            installed: crate::store::load_installed(),
             last_frame: None,
         };
         app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
@@ -971,7 +986,7 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
         ];
         subs.push(self.browser_subscription());
-        if self.animating() || self.apps.stopwatch_running() || self.browser_animating() {
+        if self.animating() || self.apps.stopwatch_running() || self.browser_animating() || self.store_animating() {
             subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
         }
         Subscription::batch(subs)
@@ -1021,6 +1036,7 @@ impl App {
                     a.step(dt);
                 }
                 self.browser_after_frame();
+                self.store_frame();
                 if !self.animating() {
                     self.last_frame = None;
                 }
@@ -1094,6 +1110,7 @@ impl App {
                 }
             }
             Message::Browser(m) => return self.browser_update(m),
+            Message::Store(m) => self.store_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {
                     save_png(&path, shot.size.width, shot.size.height, &shot.rgba);

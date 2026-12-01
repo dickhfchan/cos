@@ -25,7 +25,11 @@ pub const WALLPAPERS: [((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)); 3] = [
 ];
 
 pub const WHITE: Color = Color::WHITE;
-pub const HOME_GRID: [AppKind; 4] = [AppKind::Photos, AppKind::TouchLab, AppKind::Calculator, AppKind::Clock];
+/// Home-screen app rows: at most this many (the rest are in the App
+/// Library), each this tall, this far apart.
+const HOME_ROWS: usize = 3;
+const APP_ROW_H: f32 = ICON + 24.0;
+const APP_ROW_SP: f32 = 14.0;
 
 const ICON: f32 = 62.0;
 const SIDE: f32 = 27.0;
@@ -249,10 +253,16 @@ pub fn icon_frame(app: &App, kind: AppKind) -> Option<(f32, f32, f32)> {
         let y = h - DOCK_BOTTOM - DOCK_H / 2.0;
         return Some((x, y, ICON));
     }
-    let i = HOME_GRID.iter().position(|k| *k == kind)?;
-    let x = SIDE + ICON / 2.0 + i as f32 * (ICON + g.sp) - app.page_t.v * w;
-    let y = STATUS_H + 10.0 + g.ws + 22.0 + 20.0 + ICON / 2.0;
+    let i = home_apps(app).iter().position(|k| *k == kind)?;
+    let (col, row) = ((i % 4) as f32, (i / 4) as f32);
+    let x = SIDE + ICON / 2.0 + col * (ICON + g.sp) - app.page_t.v * w;
+    let y = STATUS_H + 10.0 + g.ws + 22.0 + 20.0 + ICON / 2.0 + row * (APP_ROW_H + APP_ROW_SP);
     Some((x, y, ICON))
+}
+
+/// The apps shown on the first home page.
+fn home_apps(app: &App) -> &[AppKind] {
+    &app.installed[..app.installed.len().min(HOME_ROWS * 4)]
 }
 
 // ---------------------------------------------------------------------------
@@ -330,17 +340,22 @@ fn page_home(app: &App) -> Element<'_, Message> {
         column![clock_widget(app, g.ws), widget_label("Clock")],
     ]
     .spacing(g.sp);
-    let apps = HOME_GRID.iter().fold(row![], |r, k| {
-        r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)))
+    let home = home_apps(app);
+    let rows = home.len().div_ceil(4).max(1);
+    let apps = home.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
+        c.push(chunk.iter().fold(row![], |r, k| {
+            r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+        }))
     });
+    let apps_h = rows as f32 * APP_ROW_H + (rows - 1) as f32 * APP_ROW_SP;
     let tips_w = app.size.width - 2.0 * SIDE;
-    let tips_h = (g.pages_h - 10.0 - g.ws - 22.0 - 20.0 - 84.0 - 20.0 - 16.0).clamp(0.0, g.ws * 1.25);
-    column![
-        container(widgets).padding([0.0, g.sp / 2.0]),
-        apps,
-        container(tips_widget(tips_w, tips_h)).padding([0.0, g.sp / 2.0]),
-    ]
-    .spacing(20)
+    let tips_h = (g.pages_h - 10.0 - g.ws - 22.0 - 20.0 - apps_h - 20.0 - 16.0).clamp(0.0, g.ws * 1.25);
+    let mut page = column![container(widgets).padding([0.0, g.sp / 2.0]), apps];
+    // More app rows leave less room: the tips card goes when it won't fit.
+    if tips_h >= 120.0 {
+        page = page.push(container(tips_widget(tips_w, tips_h)).padding([0.0, g.sp / 2.0]));
+    }
+    page.spacing(20)
     .padding([10.0, SIDE - g.sp / 2.0, 0.0, SIDE - g.sp / 2.0])
     .width(Length::Fixed(app.size.width))
     .into()
@@ -352,6 +367,7 @@ fn page_library(app: &App) -> Element<'_, Message> {
     let folder = |title: &'static str, kinds: &[AppKind]| -> Element<'_, Message> {
         let mini = (g.ws - 3.0 * 14.0) / 2.0;
         let mut grid = column![].spacing(14);
+        let kinds: Vec<AppKind> = kinds.iter().copied().filter(|k| app.is_installed(*k)).take(4).collect();
         for pair in kinds.chunks(2) {
             let mut r = row![].spacing(14);
             for k in pair {
@@ -377,16 +393,22 @@ fn page_library(app: &App) -> Element<'_, Message> {
     .center_y(Length::Fixed(38.0))
     .width(Length::Fill)
     .class(ios::material(0.18, 12.0));
+    let web: Vec<AppKind> = app.installed.iter().copied().filter(|k| matches!(k, AppKind::Web(_))).collect();
+    let recent: Vec<AppKind> = app.installed.iter().rev().copied().take(4).collect();
     column![
         search,
         row![
-            folder("Utilities", &[AppKind::Browser, AppKind::Files, AppKind::Calculator, AppKind::Terminal]),
+            folder("Utilities", &[AppKind::Browser, AppKind::Files, AppKind::Calculator, AppKind::Terminal, AppKind::Clock]),
             folder("Creativity", &[AppKind::Photos, AppKind::TouchLab]),
         ]
         .spacing(g.sp),
         row![
-            folder("System", &[AppKind::Settings]),
-            folder("Recently Added", &[AppKind::Browser, AppKind::TouchLab, AppKind::Photos, AppKind::Clock]),
+            if web.is_empty() {
+                folder("System", &[AppKind::Settings, AppKind::Store])
+            } else {
+                folder("Web Apps", &web)
+            },
+            folder("Recently Added", &recent),
         ]
         .spacing(g.sp),
     ]

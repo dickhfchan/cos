@@ -10,6 +10,7 @@ mod gesture;
 mod icons;
 mod ios;
 mod shell;
+mod store;
 mod touch;
 mod view;
 mod widgets;

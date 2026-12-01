@@ -369,6 +369,22 @@ impl Browser {
         self.activate(self.tabs.len() - 1);
     }
 
+    /// Opens a web app: switches to a tab already on its site, else uses
+    /// an empty start-page tab, else opens a new tab.
+    pub fn open_app(&mut self, url: &str) {
+        let Some(target) = to_url(url) else { return };
+        let host = target.host_str().map(str::to_string);
+        if let Some(i) = self.tabs.iter().position(|t| t.url().is_some_and(|u| u.host_str().map(str::to_string) == host)) {
+            self.select(i);
+            self.tabs[i].start_page = false;
+        } else if let Some(i) = self.tabs.iter().position(|t| t.start_page && t.url().is_none()) {
+            self.select(i);
+            self.open(url);
+        } else {
+            self.new_tab(Some(url));
+        }
+    }
+
     /// Switches to tab `i`.
     pub fn select(&mut self, i: usize) {
         if i < self.tabs.len() {
