@@ -172,7 +172,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
         AppKind::Clock => clock_icon(),
         AppKind::Browser => compass(),
-        AppKind::Store => STORE_ART.into(),
+        AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
         // The 24px glyphs from the apps, scaled up and filled white.
         AppKind::Music => MUSIC_ART.into(),
@@ -182,7 +182,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
         AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
-        AppKind::Contacts => CONTACTS_ART.into(),
+        AppKind::Contacts => r##"<circle cx="50" cy="39" r="14" fill="#fff"/><path d="M24 78c2-15 13-22 26-22s24 7 26 22z" fill="#fff"/>"##.into(),
         AppKind::Calendar => {
             // A page with a red header and a month of dots, today in red.
             let mut s = String::from(r##"<rect x="21" y="22" width="58" height="56" rx="9" fill="#fff" stroke="#d1d1d6" stroke-width="2"/><path d="M21 31a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v7H21z" fill="#ff3b30"/>"##);
@@ -230,46 +230,6 @@ const PHOTOS_ART: &str = concat!(
     r##"<path d="M30 57l10-9 9 7 8-8 17 12v7H30z" fill="#8fdc9e"/><path d="M30 61l13-7 10 5 9-4 12 6v5H30z" fill="#2f9a57"/>"##,
     r##"<rect x="30" y="61.5" width="44" height="4.5" fill="url(#lake)"/><path d="M36 63.5h8M52 64.5h10" stroke="#fff" stroke-opacity=".55" stroke-width=".9" stroke-linecap="round"/>"##,
     r##"</g></g></g>"##,
-);
-
-/// Contacts: a raised contact card with a large avatar, name lines and
-/// call / message buttons, on a cool grey-blue gradient.
-const CONTACTS_ART: &str = concat!(
-    r##"<defs><linearGradient id="ob" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e6ebf2"/><stop offset="1" stop-color="#9aa6b8"/></linearGradient>"##,
-    r##"<radialGradient id="oh" cx=".25" cy=".15" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>"##,
-    r##"<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef1f6"/></linearGradient>"##,
-    r##"<linearGradient id="av" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd0ff"/><stop offset="1" stop-color="#3b82f6"/></linearGradient>"##,
-    r##"<clipPath id="avc"><circle cx="50" cy="40" r="15"/></clipPath>"##,
-    shadow_filter!("os", "2.6", "2.8", ".3"),
-    r##"</defs><rect width="100" height="100" fill="url(#ob)"/><rect width="100" height="100" fill="url(#oh)"/>"##,
-    r##"<g filter="url(#os)"><rect x="17" y="15" width="66" height="72" rx="10" fill="url(#card)"/></g>"##,
-    r##"<circle cx="50" cy="40" r="17.5" fill="#fff"/><circle cx="50" cy="40" r="15" fill="url(#av)"/>"##,
-    r##"<g clip-path="url(#avc)" fill="#fff"><circle cx="50" cy="36.5" r="5.6"/><path d="M39 56c1.4-6.5 5.6-9.5 11-9.5s9.6 3 11 9.5z"/></g>"##,
-    r##"<rect x="33" y="61" width="34" height="4.5" rx="2.25" fill="#3a3a3c"/><rect x="38" y="68.5" width="24" height="3.2" rx="1.6" fill="#aeb4c0"/>"##,
-    r##"<circle cx="40" cy="79" r="5.4" fill="#34c759"/><circle cx="60" cy="79" r="5.4" fill="#0a84ff"/><g transform="translate(40 79) scale(1.35) translate(-41 -79)">"##,
-    r##"<path d="M39.6 77.2c.3-.2.7-.1.9.2l.5.9c.1.3.1.6-.1.8l-.4.3c.3.7.9 1.3 1.6 1.6l.3-.4c.2-.2.5-.3.8-.1l.9.5c.3.2.4.6.2.9l-.3.5c-.3.4-.8.6-1.3.4-1.7-.6-3.1-2-3.7-3.7-.2-.5 0-1 .4-1.3z" fill="#fff"/></g><g transform="translate(60 79) scale(1.35) translate(-59 -79)">"##,
-    r##"<path d="M59 76.6c-1.7 0-3 1-3 2.3 0 .7.4 1.4 1.1 1.8-.1.5-.3.9-.6 1.2.6 0 1.2-.2 1.6-.6h.9c1.7 0 3-1 3-2.4s-1.3-2.3-3-2.3z" fill="#fff"/></g>"##,
-);
-
-/// Store: a glossy white shopping bag with a looped handle and a grid of
-/// little app tiles on its face, on an indigo-to-violet gradient.
-const STORE_ART: &str = concat!(
-    r##"<defs><linearGradient id="sb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7f8bff"/><stop offset=".55" stop-color="#5b4bf0"/><stop offset="1" stop-color="#8a2be2"/></linearGradient>"##,
-    r##"<radialGradient id="sh" cx=".25" cy=".15" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>"##,
-    r##"<linearGradient id="bag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e4e0ff"/></linearGradient>"##,
-    r##"<linearGradient id="t1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#0a6cff"/></linearGradient>"##,
-    r##"<linearGradient id="t2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a9a"/><stop offset="1" stop-color="#ff2d55"/></linearGradient>"##,
-    r##"<linearGradient id="t3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd26b"/><stop offset="1" stop-color="#ff9500"/></linearGradient>"##,
-    r##"<linearGradient id="t4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cf09a"/><stop offset="1" stop-color="#28c050"/></linearGradient>"##,
-    shadow_filter!("ss", "2.6", "3", ".35"),
-    r##"</defs><rect width="100" height="100" fill="url(#sb)"/><rect width="100" height="100" fill="url(#sh)"/>"##,
-    r##"<path d="M38 36V30a12 12 0 0 1 24 0v6" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".95"/>"##,
-    r##"<g filter="url(#ss)"><path d="M24 36h52l-3.6 41a5 5 0 0 1-5 4.6H32.6a5 5 0 0 1-5-4.6z" fill="url(#bag)"/></g>"##,
-    r##"<path d="M27.5 40h45" stroke="#c9c2ff" stroke-width="1.2" stroke-linecap="round"/>"##,
-    r##"<circle cx="38" cy="36" r="2.4" fill="#c9c2ff"/><circle cx="62" cy="36" r="2.4" fill="#c9c2ff"/>"##,
-    r##"<rect x="36" y="47" width="12.5" height="12.5" rx="3.6" fill="url(#t1)"/><rect x="51.5" y="47" width="12.5" height="12.5" rx="3.6" fill="url(#t2)"/>"##,
-    r##"<rect x="36" y="62.5" width="12.5" height="12.5" rx="3.6" fill="url(#t3)"/><rect x="51.5" y="62.5" width="12.5" height="12.5" rx="3.6" fill="url(#t4)"/>"##,
-    r##"<path d="M77 17l1.6 4.4L83 23l-4.4 1.6L77 29l-1.6-4.4L71 23l4.4-1.6z" fill="#fff" opacity=".9"/><circle cx="84" cy="33" r="1.6" fill="#fff" opacity=".7"/>"##,
 );
 
 /// Camera: a dark camera body with a textured grip band, shutter button
