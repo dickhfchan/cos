@@ -31,6 +31,8 @@ pub struct Transform<'a, Message> {
     scale: f32,
     radius: f32,
     shadow: bool,
+    /// Draw outside our bounds (clip only to the viewport).
+    overflow: bool,
 }
 
 pub fn transform<'a, Message>(content: impl Into<Element<'a, Message>>) -> Transform<'a, Message> {
@@ -43,6 +45,7 @@ pub fn transform<'a, Message>(content: impl Into<Element<'a, Message>>) -> Trans
         scale: 1.0,
         radius: 0.0,
         shadow: false,
+        overflow: false,
     }
 }
 
@@ -69,6 +72,12 @@ impl<'a, Message> Transform<'a, Message> {
     pub fn card(mut self, radius: f32) -> Self {
         self.radius = radius;
         self.shadow = true;
+        self
+    }
+    /// Lets the moved child draw outside our bounds, e.g. a card being
+    /// swiped over its neighbours.
+    pub fn overflow(mut self) -> Self {
+        self.overflow = true;
         self
     }
     fn interactive(&self) -> bool {
@@ -167,7 +176,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Transform<'_, Message> {
         let cb = child.bounds();
         let s = self.scale;
         let visual = Rectangle::new(cb.position(), Size::new(cb.width * s, cb.height * s));
-        let Some(clip) = bounds.intersection(viewport) else { return };
+        let clip = if self.overflow { Some(*viewport) } else { bounds.intersection(viewport) };
+        let Some(clip) = clip else { return };
 
         renderer.with_layer(clip, |r| {
             if self.shadow {

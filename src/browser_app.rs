@@ -13,10 +13,10 @@ use cosmic::widget::{self, column, container, row, text_input};
 use cosmic::{Element, theme};
 
 use crate::apps::AppKind;
-use crate::gesture::Pt;
+use crate::gesture::{Gesture, Phase, Pt};
 use crate::icons;
 use crate::ios::{self, Palette};
-use crate::shell::{App, Message};
+use crate::shell::{Anim, App, Message};
 use crate::touch::{Accept, touch_surface};
 
 #[derive(Debug, Clone)]
@@ -40,6 +40,8 @@ pub enum BrowserMsg {
     NewTab,
     SelectTab(usize),
     CloseTab(usize),
+    /// A horizontal drag on tab card `i` in the overview.
+    CardSwipe(usize, Gesture),
 }
 
 static URL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("browser-url"));
@@ -74,6 +76,11 @@ pub struct BrowserState {
     pub pending_tabs: Vec<String>,
     /// The tab overview is showing.
     pub tabs_open: bool,
+    /// The overview card being swiped, its horizontal offset, and whether
+    /// it's flying out to close.
+    pub swipe: Option<usize>,
+    pub swipe_x: Anim,
+    pub swipe_closing: bool,
 }
 
 impl App {
@@ -184,7 +191,9 @@ impl App {
             BrowserMsg::Tabs(on) => {
                 self.browser.tabs_open = on;
                 self.browser.editing = false;
+                self.browser_swipe_reset();
             }
+            BrowserMsg::CardSwipe(i, g) => self.browser_card_swipe(i, g),
             BrowserMsg::UrlEdit(on) => {
                 self.browser.editing = on;
                 if on {
@@ -234,7 +243,10 @@ impl App {
                         b.select(i);
                         self.browser.tabs_open = false;
                     }
-                    BrowserMsg::CloseTab(i) => b.close(i),
+                    BrowserMsg::CloseTab(i) => {
+                        b.close(i);
+                        self.browser_swipe_reset();
+                    }
                     BrowserMsg::Fingers(f) => {
                         if !b.tab().start_page {
                             b.fingers(f);
@@ -263,6 +275,53 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    /// Swipe-to-close in the tab overview: the card follows the finger
+    /// (with resistance to the right); a long or fast swipe left flies it
+    /// out and closes the tab, anything else springs back.
+    fn browser_card_swipe(&mut self, i: usize, g: Gesture) {
+        let Gesture::Pan { fingers: 1, phase, translation, velocity, .. } = g else { return };
+        if self.browser.swipe_closing {
+            return;
+        }
+        let dx = translation.x;
+        let x = if dx > 0.0 { dx * 0.25 } else { dx };
+        match phase {
+            Phase::Began | Phase::Changed => {
+                self.browser.swipe = Some(i);
+                self.browser.swipe_x.set(x);
+            }
+            Phase::Ended if dx < -110.0 || (velocity.x < -600.0 && dx < -20.0) => {
+                self.browser.swipe = Some(i);
+                self.browser.swipe_closing = true;
+                self.browser.swipe_x.to(-self.size.width);
+            }
+            _ => self.browser.swipe_x.to(0.0),
+        }
+    }
+
+    /// Called every animation frame: finishes a fly-out by closing the tab.
+    pub fn browser_after_frame(&mut self) {
+        let b = &mut self.browser;
+        if b.swipe_closing && b.swipe_x.v < -self.size.width * 0.85 {
+            if let Some(i) = b.swipe {
+                let _ = i;
+                #[cfg(feature = "browser")]
+                if let Some(engine) = &mut b.engine {
+                    engine.close(i);
+                }
+            }
+            self.browser_swipe_reset();
+        } else if !b.swipe_closing && !b.swipe_x.moving() && b.swipe_x.v == 0.0 {
+            b.swipe = None;
+        }
+    }
+
+    fn browser_swipe_reset(&mut self) {
+        self.browser.swipe = None;
+        self.browser.swipe_closing = false;
+        self.browser.swipe_x.set(0.0);
     }
 
     fn browser_open(&mut self, input: String) -> Task<Message> {
@@ -573,6 +632,7 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
         }
     }
     let count = cards.len();
+    let (swipe, swipe_x) = (app.browser.swipe, app.browser.swipe_x.v);
 
     let grid = widget::responsive(move |size| {
         let gap = 16.0;
@@ -628,11 +688,29 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
             if title.chars().count() > 22 {
                 title = title.chars().take(21).collect::<String>() + "…";
             }
-            column![
+            let card = column![
                 card_el,
-                container(ios::t(title, 13.0, Weight::Medium, p.label)).center_x(Length::Fixed(w)),
+                container(ios::t(title, 13.0, Weight::Medium, p.label))
+                    .center_x(Length::Fixed(w))
+                    .height(Length::Fixed(18.0)),
             ]
-            .spacing(6)
+            .spacing(6);
+            let card_h = h + 24.0;
+            // Swipe left to close: each card is its own touch surface that
+            // only takes horizontal drags, so vertical ones still scroll.
+            let dx = if swipe == Some(i) { swipe_x } else { 0.0 };
+            let moved = crate::widgets::transform(card)
+                .size(Length::Fixed(w), Length::Fixed(card_h))
+                .offset(dx, 0.0)
+                .overflow();
+            container(
+                touch_surface(moved)
+                    .accept(Accept { pan1: true, pan1_horizontal: true, ..Accept::NONE })
+                    .edges(false)
+                    .on_gesture(move |g| Message::Browser(BrowserMsg::CardSwipe(i, g))),
+            )
+            .width(Length::Fixed(w))
+            .height(Length::Fixed(card_h))
             .into()
         });
         widget::scrollable(

@@ -25,7 +25,7 @@ use cosmic::iced::{
 };
 use cosmic::{Element, Renderer, Theme};
 
-use crate::gesture::{Gesture, Pt, Recognizer};
+use crate::gesture::{Gesture, Phase, Pt, Recognizer};
 
 const MOUSE_ID: u64 = 1 << 40;
 
@@ -41,6 +41,9 @@ pub struct Accept {
     /// If set, single-finger pans only count when they start inside this
     /// rectangle (surface-relative), so e.g. sliders elsewhere keep working.
     pub pan1_zone: Option<Rectangle>,
+    /// Single-finger pans only count when they start out horizontal, so a
+    /// scrollable inside keeps vertical drags (e.g. swipe-to-close cards).
+    pub pan1_horizontal: bool,
 }
 
 impl Accept {
@@ -52,6 +55,7 @@ impl Accept {
         pinch: false,
         pan3: false,
         pan1_zone: None,
+        pan1_horizontal: false,
     };
     pub const ALL: Self = Self {
         taps: true,
@@ -61,6 +65,7 @@ impl Accept {
         pinch: true,
         pan3: true,
         pan1_zone: None,
+        pan1_horizontal: false,
     };
 
     fn allows(&self, g: &Gesture) -> bool {
@@ -128,6 +133,9 @@ struct State {
     claimed: bool,
     /// Children were told to cancel for this sequence.
     children_cancelled: bool,
+    /// This sequence's single-finger pan started vertical and is ignored
+    /// (`Accept::pan1_horizontal`).
+    pan_rejected: bool,
     /// Last size reported through `on_resize`.
     last_size: Option<Size>,
     /// Wheel events to report after children have been updated.
@@ -374,6 +382,17 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
         // Filter to accepted gestures; any accepted non-tap gesture claims
         // the sequence.
         gestures.retain(|g| self.accept.allows(g));
+        if self.accept.pan1_horizontal {
+            gestures.retain(|g| match g {
+                Gesture::Pan { fingers: 1, phase, translation, .. } => {
+                    if *phase == Phase::Began && translation.x.abs() < translation.y.abs() * 1.2 {
+                        state.pan_rejected = true;
+                    }
+                    !state.pan_rejected
+                }
+                _ => true,
+            });
+        }
         if gestures.iter().any(|g| !matches!(g, Gesture::Tap { .. })) {
             state.claimed = true;
         }
@@ -408,6 +427,7 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
         if state.rec.finger_count() == 0 && state.mouse.is_none() {
             state.claimed = false;
             state.children_cancelled = false;
+            state.pan_rejected = false;
         }
         if let Some(deadline) = state.rec.next_deadline() {
             shell.request_redraw_at(window::RedrawRequest::At(deadline));

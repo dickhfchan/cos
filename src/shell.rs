@@ -37,7 +37,7 @@ pub enum PanelKind {
 
 /// A value that eases toward a target each frame.
 /// A spring-animated value (iOS-like: fast, nearly critically damped).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Anim {
     pub v: f32,
     pub target: f32,
@@ -451,6 +451,7 @@ impl App {
             self.back_x,
             self.home_drag_x,
             self.home_drag_y,
+            self.browser.swipe_x,
         ]
         .iter()
         .any(Anim::moving)
@@ -1011,9 +1012,11 @@ impl App {
                     &mut self.back_x,
                     &mut self.home_drag_x,
                     &mut self.home_drag_y,
+                    &mut self.browser.swipe_x,
                 ] {
                     a.step(dt);
                 }
+                self.browser_after_frame();
                 if !self.animating() {
                     self.last_frame = None;
                 }
