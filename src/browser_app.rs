@@ -81,6 +81,10 @@ pub struct BrowserState {
     pub swipe: Option<usize>,
     pub swipe_x: Anim,
     pub swipe_closing: bool,
+    /// After a tab closes, the cards from `reflow_from` on slide from
+    /// their old grid slots to their new ones as this goes 1 → 0.
+    pub reflow_t: Anim,
+    pub reflow_from: usize,
 }
 
 impl App {
@@ -244,7 +248,8 @@ impl App {
                         self.browser.tabs_open = false;
                     }
                     BrowserMsg::CloseTab(i) => {
-                        b.close(i);
+                        let _ = b;
+                        self.browser_close_tab(i);
                         self.browser_swipe_reset();
                     }
                     BrowserMsg::Fingers(f) => {
@@ -306,16 +311,27 @@ impl App {
         let b = &mut self.browser;
         if b.swipe_closing && b.swipe_x.v < -self.size.width * 0.85 {
             if let Some(i) = b.swipe {
-                let _ = i;
-                #[cfg(feature = "browser")]
-                if let Some(engine) = &mut b.engine {
-                    engine.close(i);
-                }
+                self.browser_close_tab(i);
             }
             self.browser_swipe_reset();
         } else if !b.swipe_closing && !b.swipe_x.moving() && b.swipe_x.v == 0.0 {
             b.swipe = None;
         }
+    }
+
+    /// Closes tab `i` and slides the cards after it into their new slots.
+    fn browser_close_tab(&mut self, i: usize) {
+        #[cfg(feature = "browser")]
+        if let Some(engine) = &mut self.browser.engine {
+            let before = engine.tabs().len();
+            engine.close(i);
+            if before > 1 {
+                self.browser.reflow_from = i;
+                self.browser.reflow_t.set(1.0);
+                self.browser.reflow_t.to(0.0);
+            }
+        }
+        let _ = i;
     }
 
     fn browser_swipe_reset(&mut self) {
@@ -408,7 +424,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else if info.start_page || info.frame.is_empty() {
         start_page(app, &p, info.start_page)
     } else {
-        frame_view(&info.frame, Length::Fill, |rows| Length::FillPortion(rows.min(u16::MAX as u32) as u16))
+        frame_view(&info.frame, Length::Fill, 1.0, |rows| Length::FillPortion(rows.min(u16::MAX as u32) as u16))
     };
 
     // The page area reports its size to Servo and forwards fingers, wheel
@@ -571,6 +587,7 @@ fn bottom_bar<'a>(app: &'a App, p: &Palette, info: &PageInfo) -> Element<'a, Mes
 fn frame_view<'a>(
     frame: &[(cosmic::iced::advanced::image::Handle, u32)],
     width: Length,
+    opacity: f32,
     strip_height: impl Fn(u32) -> Length,
 ) -> Element<'a, Message> {
     widget::Column::with_children(frame.iter().map(|(h, rows)| {
@@ -578,6 +595,7 @@ fn frame_view<'a>(
             .width(Length::Fill)
             .height(strip_height(*rows))
             .content_fit(cosmic::iced::ContentFit::Fill)
+            .opacity(opacity)
             .into()
     }))
     .width(width)
@@ -633,29 +651,53 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
     }
     let count = cards.len();
     let (swipe, swipe_x) = (app.browser.swipe, app.browser.swipe_x.v);
+    let (reflow_from, reflow_t) = (app.browser.reflow_from, app.browser.reflow_t.v);
 
     let grid = widget::responsive(move |size| {
         let gap = 16.0;
         let cols = ((size.width - gap) / 190.0).floor().max(2.0);
         let w = ((size.width - gap * (cols + 1.0)) / cols).floor();
         let h = (w * 1.45).floor();
+        let card_h = h + 24.0;
+        let row_gap = 18.0;
+        // Top-left of grid slot `j`, relative to the grid.
+        let slot = |j: usize| {
+            let (col, row) = ((j % cols as usize) as f32, (j / cols as usize) as f32);
+            (col * (w + gap), row * (card_h + row_gap))
+        };
         let items = cards.iter().enumerate().map(|(i, card)| {
+            // A swiped card follows the finger and fades as it goes.
+            let dx = if swipe == Some(i) { swipe_x } else { 0.0 };
+            let a = (1.0 + dx / (w * 1.1)).clamp(0.0, 1.0);
+            let fade = |c: Color| Color { a: c.a * a, ..c };
+            // Cards after a closed tab slide over from their old slot.
+            let (rx, ry) = if i >= reflow_from && reflow_t > 0.0 {
+                let ((ox, oy), (nx, ny)) = (slot(i + 1), slot(i));
+                ((ox - nx) * reflow_t, (oy - ny) * reflow_t)
+            } else {
+                (0.0, 0.0)
+            };
             let thumb: Element<'_, Message> = if card.start_page {
-                container(icons::icon(icons::COMPASS_OUTLINE, p.tertiary, 40.0))
-                    .center(Length::Fill)
-                    .class(ios::solid(if p.dark { ios::hex(0x2c2c2e) } else { Color::WHITE }, 0.0))
-                    .into()
+                container(
+                    widget::svg(icons::handle(icons::COMPASS_OUTLINE, p.tertiary, 1.8))
+                        .width(Length::Fixed(40.0))
+                        .height(Length::Fixed(40.0))
+                        .opacity(a),
+                )
+                .center(Length::Fill)
+                .class(ios::solid(fade(if p.dark { ios::hex(0x2c2c2e) } else { Color::WHITE }), 0.0))
+                .into()
             } else {
                 // The top of the page at the card's width.
                 let k = (w - 6.0) / card.width_px as f32;
-                container(frame_view(&card.frame, Length::Fixed(w - 6.0), |rows| Length::Fixed(rows as f32 * k)))
+                container(frame_view(&card.frame, Length::Fixed(w - 6.0), a, |rows| Length::Fixed(rows as f32 * k)))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .clip(true)
                     .into()
             };
             let selected = i == active;
-            let ring = p.blue;
+            let ring = fade(p.blue);
             // The selection ring sits in a 3px frame around the page, since
             // a container's border is drawn under its content.
             let page = container(container(thumb).width(Length::Fill).height(Length::Fill).clip(true))
@@ -673,9 +715,9 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
             let page = ios::flat(page, Color::TRANSPARENT, Color::TRANSPARENT, 12.0, Message::Browser(BrowserMsg::SelectTab(i)))
                 .padding(0);
             let close = ios::flat(
-                container(icons::icon(icons::CLOSE, Color::WHITE, 13.0)).center(Length::Fixed(24.0)),
-                Color::from_rgba(0.0, 0.0, 0.0, 0.55),
-                Color::from_rgba(0.0, 0.0, 0.0, 0.75),
+                container(icons::icon(icons::CLOSE, fade(Color::WHITE), 13.0)).center(Length::Fixed(24.0)),
+                Color::from_rgba(0.0, 0.0, 0.0, 0.55 * a),
+                Color::from_rgba(0.0, 0.0, 0.0, 0.75 * a),
                 12.0,
                 Message::Browser(BrowserMsg::CloseTab(i)),
             )
@@ -690,18 +732,16 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
             }
             let card = column![
                 card_el,
-                container(ios::t(title, 13.0, Weight::Medium, p.label))
+                container(ios::t(title, 13.0, Weight::Medium, fade(p.label)))
                     .center_x(Length::Fixed(w))
                     .height(Length::Fixed(18.0)),
             ]
             .spacing(6);
-            let card_h = h + 24.0;
             // Swipe left to close: each card is its own touch surface that
             // only takes horizontal drags, so vertical ones still scroll.
-            let dx = if swipe == Some(i) { swipe_x } else { 0.0 };
             let moved = crate::widgets::transform(card)
                 .size(Length::Fixed(w), Length::Fixed(card_h))
-                .offset(dx, 0.0)
+                .offset(dx + rx, ry)
                 .overflow();
             container(
                 touch_surface(moved)
@@ -714,7 +754,7 @@ fn tabs_view(app: &App, p: Palette) -> Element<'_, Message> {
             .into()
         });
         widget::scrollable(
-            container(widget::flex_row(items.collect()).row_spacing(18).column_spacing(gap as u16))
+            container(widget::flex_row(items.collect()).row_spacing(row_gap as u16).column_spacing(gap as u16))
                 .padding([gap, gap]),
         )
         .height(Length::Fill)

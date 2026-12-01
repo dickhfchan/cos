@@ -60,7 +60,8 @@ bookmarks toolbar. A favourites start page is shown when no page is open.
   page text fields are forwarded too.
 - **Tabs:** the toolbar's tab button (it shows the count) opens a tab
   overview: a grid of live page thumbnails (swipe one left, or tap its
-  close button, to close it), **+** for a
+  close button, to close it; it fades as it goes and the other cards
+  slide into place), **+** for a
   new tab (which starts in the address bar), and **Done**. Links that open
   a new window (`target=_blank`, `window.open`) open in a new tab. Every
   tab is its own Servo WebView on one shared rendering context; only the
