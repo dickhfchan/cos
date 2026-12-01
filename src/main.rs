@@ -2,6 +2,9 @@
 //! the toolkit behind the COSMIC desktop.
 
 mod apps;
+#[cfg(feature = "browser")]
+mod browser;
+mod browser_app;
 mod desktop;
 mod gesture;
 mod icons;
@@ -19,7 +22,11 @@ pub const PHONE_W: f32 = 390.0;
 pub const PHONE_H: f32 = 844.0;
 
 fn main() -> cosmic::iced::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Servo/WebRender are chatty at "warn"; keep the terminal readable.
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,webrender=error,storage=error,script=error"),
+    )
+    .init();
     let settings = Settings::default()
         .size(Size::new(PHONE_W, PHONE_H))
         .size_limits(cosmic::iced::Limits::NONE.min_width(320.0).min_height(560.0))

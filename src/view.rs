@@ -25,7 +25,7 @@ pub const WALLPAPERS: [((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)); 3] = [
 ];
 
 pub const WHITE: Color = Color::WHITE;
-pub const HOME_GRID: [AppKind; 3] = [AppKind::TouchLab, AppKind::Calculator, AppKind::Clock];
+pub const HOME_GRID: [AppKind; 4] = [AppKind::Photos, AppKind::TouchLab, AppKind::Calculator, AppKind::Clock];
 
 const ICON: f32 = 62.0;
 const SIDE: f32 = 27.0;
@@ -380,13 +380,13 @@ fn page_library(app: &App) -> Element<'_, Message> {
     column![
         search,
         row![
-            folder("Utilities", &[AppKind::Calculator, AppKind::Clock, AppKind::Files, AppKind::Terminal]),
+            folder("Utilities", &[AppKind::Browser, AppKind::Files, AppKind::Calculator, AppKind::Terminal]),
             folder("Creativity", &[AppKind::Photos, AppKind::TouchLab]),
         ]
         .spacing(g.sp),
         row![
             folder("System", &[AppKind::Settings]),
-            folder("Recently Added", &[AppKind::TouchLab, AppKind::Photos, AppKind::Terminal, AppKind::Clock]),
+            folder("Recently Added", &[AppKind::Browser, AppKind::TouchLab, AppKind::Photos, AppKind::Clock]),
         ]
         .spacing(g.sp),
     ]

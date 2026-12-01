@@ -135,6 +135,10 @@ pub enum Message {
     BackIn(usize),
     ToggleLauncher,
     ToggleQs,
+    // Browser (Servo)
+    Browser(crate::browser_app::BrowserMsg),
+    /// Debug: a rendered screenshot of the window (COS_SHOT).
+    Shot(cosmic::iced::window::Screenshot),
     // iOS extras
     Torch,
     LockCamera,
@@ -223,6 +227,9 @@ pub struct App {
     pub launcher: bool,
     pub qs_open: bool,
     pending_layout: bool,
+    started: Instant,
+    shot_taken: bool,
+    pub browser: crate::browser_app::BrowserState,
 
     last_frame: Option<Instant>,
 }
@@ -418,7 +425,7 @@ impl App {
             },
             Mode::Switcher => Accept { pan1: true, taps: true, edges: true, ..none },
             Mode::App => {
-                let owns_touch = matches!(self.current_app(), Some(AppKind::TouchLab | AppKind::Photos));
+                let owns_touch = matches!(self.current_app(), Some(AppKind::TouchLab | AppKind::Photos | AppKind::Browser));
                 Accept { edges: true, pan3: !owns_touch, ..none }
             }
             Mode::Home => Accept {
@@ -541,6 +548,9 @@ impl App {
     }
 
     fn back(&mut self) {
+        if self.current_app() == Some(AppKind::Browser) && self.browser_back() {
+            return;
+        }
         if !self.apps.back(self.current_app()) {
             self.go_home();
         }
@@ -909,6 +919,9 @@ impl cosmic::Application for App {
             launcher: false,
             qs_open: false,
             pending_layout: false,
+            started: Instant::now(),
+            shot_taken: false,
+            browser: Default::default(),
             last_frame: None,
         };
         app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
@@ -937,6 +950,10 @@ impl cosmic::Application for App {
         if let Ok(screen) = std::env::var("COS_SCREEN") {
             app.open_screen(&screen);
         }
+        // COS_URL loads a page in the Browser at startup.
+        if let Ok(url) = std::env::var("COS_URL") {
+            app.browser.pending_url = Some(url);
+        }
         (app, task)
     }
 
@@ -945,7 +962,8 @@ impl cosmic::Application for App {
             cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
         ];
-        if self.animating() || self.apps.stopwatch_running() {
+        subs.push(self.browser_subscription());
+        if self.animating() || self.apps.stopwatch_running() || self.browser_animating() {
             subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
         }
         Subscription::batch(subs)
@@ -994,6 +1012,7 @@ impl App {
                 if !self.animating() {
                     self.last_frame = None;
                 }
+                self.browser_frame();
             }
             Message::Tick => {
                 self.now = chrono::Local::now();
@@ -1006,7 +1025,19 @@ impl App {
                 let poll = self.window_task(|id| {
                     cosmic::iced::window::monitor_size(id).map(|m| cosmic::Action::App(Message::Monitor(m)))
                 });
-                return Task::batch([layout, poll]);
+                // Debug aid: COS_SHOT=/path.png [COS_SHOT_DELAY=secs] saves the
+                // app's own rendering (works even when the display is asleep).
+                let mut shot = Task::none();
+                if !self.shot_taken && std::env::var("COS_SHOT").is_ok() {
+                    let delay = std::env::var("COS_SHOT_DELAY").ok().and_then(|d| d.parse().ok()).unwrap_or(6.0);
+                    if self.started.elapsed().as_secs_f32() >= delay {
+                        self.shot_taken = true;
+                        shot = self.window_task(|id| {
+                            cosmic::iced::window::screenshot(id).map(|s| cosmic::Action::App(Message::Shot(s)))
+                        });
+                    }
+                }
+                return Task::batch([layout, poll, self.browser_ensure(), shot]);
             }
             Message::Monitor(m) => return self.on_monitor(m),
             Message::SetLayout(p) => return self.set_layout(p),
@@ -1019,7 +1050,11 @@ impl App {
             Message::BackIn(i) => {
                 if let Some(k) = self.running.get(i).copied() {
                     self.current = Some(i);
-                    self.apps.back(Some(k));
+                    if k == AppKind::Browser {
+                        self.browser_back();
+                    } else {
+                        self.apps.back(Some(k));
+                    }
                 }
             }
             Message::ToggleLauncher => {
@@ -1042,6 +1077,15 @@ impl App {
                 self.launch(k);
                 self.launcher = false;
                 self.qs_open = false;
+                if k == AppKind::Browser {
+                    return self.browser_ensure();
+                }
+            }
+            Message::Browser(m) => return self.browser_update(m),
+            Message::Shot(shot) => {
+                if let Ok(path) = std::env::var("COS_SHOT") {
+                    save_png(&path, shot.size.width, shot.size.height, &shot.rgba);
+                }
             }
             Message::Back => self.back(),
             Message::Lock => {
@@ -1099,4 +1143,14 @@ impl App {
         }
         Task::none()
     }
+}
+
+/// Writes RGBA pixels as a PNG (debug screenshots).
+fn save_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
+    #[cfg(feature = "browser")]
+    if let Some(img) = servo::RgbaImage::from_raw(w, h, rgba.to_vec()) {
+        let _ = img.save(path);
+    }
+    #[cfg(not(feature = "browser"))]
+    let _ = (path, w, h, rgba);
 }

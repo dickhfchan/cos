@@ -40,6 +40,28 @@ cargo test           # gesture recognizer tests
 | Pinch / rotate / drag / double-tap | Photos | zoom, rotate, pan, reset |
 | Anything | Touch Lab | draws every finger, names the recognized gesture |
 
+## Browser (Servo)
+
+The **Browser** app (in the dock) embeds [Servo](https://servo.org), the Rust
+web engine, from the `servo` crate. Its mobile UI follows Safari: a bottom
+address bar with lock and host, a load-progress line, and a back / forward /
+bookmarks toolbar. A favourites start page is shown when no page is open.
+
+- Servo renders offscreen into a software GL context. Each new frame is read
+  back and shown as an image in the libcosmic UI.
+- Input is real multi-touch. The page's finger set (from a touchscreen, or
+  mouse-emulated with Option / Ctrl) is sent to Servo as touch events. Servo
+  does the scrolling, fling, pinch zoom and tap-to-click itself, and pages
+  receive `touchstart`/`touchmove`. Trackpad scrolling and keyboard input for
+  page text fields are forwarded too.
+- Swiping in from the left edge goes back in history. At the start page it
+  goes home like any app.
+- Type a URL, a bare domain (`servo.org`), or search terms (DuckDuckGo HTML).
+- Servo is a big dependency: the first build compiles SpiderMonkey and
+  WebRender and takes a while. Build without it using
+  `cargo run --no-default-features`; the Browser then explains how to enable
+  it.
+
 ## Phone ⇄ desktop (convergence)
 
 The same session switches between the phone layout and a COSMIC-style desktop
@@ -79,12 +101,20 @@ natively with per-finger ids.
 | `src/widgets.rs` | `Transform` (offset/scale a subtree: page swipe, shrinking app card, live switcher thumbnails), `Sketch`, `Photo` |
 | `src/shell.rs` | `cosmic::Application`: state, animations, gesture → shell routing |
 | `src/desktop.rs` | Desktop layout: panel, tiled windows, dock, launcher, quick-settings popover |
+| `src/browser.rs` | Servo engine bridge: offscreen rendering and readback, touch/wheel/keyboard → Servo input, navigation, address-bar parsing |
+| `src/browser_app.rs` | The Browser app's mobile UI and its messages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
 | `src/ios.rs` | iOS-style design layer: system palette, type, switch, segmented control, inset grouped lists, nav bar |
 | `src/icons.rs` | Inline SVG icons, so no system icon theme is needed |
 
-`COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
-opens a screen directly, which is useful for screenshots.
+Debug and launch options (environment variables):
+
+- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
+  opens a screen directly.
+- `COS_URL=servo.org` loads a page in the Browser at startup.
+- `COS_SHOT=/tmp/shot.png` (with `COS_SHOT_DELAY=secs`) saves the app's own
+  rendering, even when the display is asleep.
+- `COS_DUMP_FRAME=/tmp/frame.png` saves each Servo frame.
 
 libcosmic is pinned to a specific git revision in `Cargo.toml`.

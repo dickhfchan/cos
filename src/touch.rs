@@ -128,6 +128,10 @@ struct State {
     claimed: bool,
     /// Children were told to cancel for this sequence.
     children_cancelled: bool,
+    /// Last size reported through `on_resize`.
+    last_size: Option<Size>,
+    /// Wheel events to report after children have been updated.
+    wheel: Option<(mouse::ScrollDelta, Pt)>,
 }
 
 pub struct TouchSurface<'a, Message> {
@@ -137,6 +141,8 @@ pub struct TouchSurface<'a, Message> {
     accept: Accept,
     edges: bool,
     show_touches: bool,
+    on_resize: Option<Box<dyn Fn(Size) -> Message + 'a>>,
+    on_wheel: Option<Box<dyn Fn(mouse::ScrollDelta, Pt) -> Message + 'a>>,
 }
 
 pub fn touch_surface<'a, Message>(content: impl Into<Element<'a, Message>>) -> TouchSurface<'a, Message> {
@@ -147,6 +153,8 @@ pub fn touch_surface<'a, Message>(content: impl Into<Element<'a, Message>>) -> T
         accept: Accept::NONE,
         edges: true,
         show_touches: false,
+        on_resize: None,
+        on_wheel: None,
     }
 }
 
@@ -170,6 +178,18 @@ impl<'a, Message> TouchSurface<'a, Message> {
     /// Whether touches near the edges start edge swipes.
     pub fn edges(mut self, edges: bool) -> Self {
         self.edges = edges;
+        self
+    }
+
+    /// Reports the surface's size whenever it changes.
+    pub fn on_resize(mut self, f: impl Fn(Size) -> Message + 'a) -> Self {
+        self.on_resize = Some(Box::new(f));
+        self
+    }
+
+    /// Reports mouse-wheel / trackpad scrolling over the surface.
+    pub fn on_wheel(mut self, f: impl Fn(mouse::ScrollDelta, Pt) -> Message + 'a) -> Self {
+        self.on_wheel = Some(Box::new(f));
         self
     }
 
@@ -333,6 +353,13 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
                         }
                     }
                 }
+                mouse::Event::WheelScrolled { delta } => {
+                    if self.on_wheel.is_some() {
+                        if let Some(pos) = cursor.position_over(bounds) {
+                            state.wheel = Some((*delta, rel(pos, bounds)));
+                        }
+                    }
+                }
                 mouse::Event::CursorLeft => {
                     state.cursor = None;
                 }
@@ -400,6 +427,17 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
             );
         }
 
+        let state = tree.state.downcast_mut::<State>();
+        if let Some(f) = &self.on_resize {
+            if state.last_size != Some(bounds.size()) {
+                state.last_size = Some(bounds.size());
+                shell.publish(f(bounds.size()));
+            }
+        }
+        if let (Some(f), Some((delta, pos))) = (&self.on_wheel, state.wheel.take()) {
+            shell.publish(f(delta, pos));
+            shell.capture_event();
+        }
         if let Some(f) = &self.on_gesture {
             for g in gestures {
                 shell.publish(f(g));

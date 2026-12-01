@@ -9,8 +9,20 @@ license = "MPL-2.0"
 name = "cos"
 path = "src/main.rs"
 
+[features]
+default = ["browser"]
+# The Servo-powered Browser app. It's a large build (SpiderMonkey, WebRender, ...),
+# so it can be left out with `--no-default-features`.
+browser = ["dep:servo", "dep:euclid", "dep:url", "dep:dpi", "dep:rustls", "dep:futures-channel"]
+
 [dependencies]
 env_logger = "0.11"
+servo = { version = "0.8.0", default-features = false, features = ["baked-in-resources", "clipboard", "js_jit"], optional = true }
+euclid = { version = "0.22", optional = true }
+url = { version = "2.5", optional = true }
+dpi = { version = "0.1", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"], optional = true }
+futures-channel = { version = "0.3", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dependencies.libcosmic]

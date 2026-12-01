@@ -26,10 +26,12 @@ pub enum AppKind {
     Terminal,
     Calculator,
     Clock,
+    Browser,
 }
 
 impl AppKind {
-    pub const ALL: [AppKind; 7] = [
+    pub const ALL: [AppKind; 8] = [
+        AppKind::Browser,
         AppKind::Files,
         AppKind::Terminal,
         AppKind::Photos,
@@ -38,7 +40,7 @@ impl AppKind {
         AppKind::Calculator,
         AppKind::Clock,
     ];
-    pub const DOCK: [AppKind; 4] = [AppKind::Files, AppKind::Terminal, AppKind::Photos, AppKind::Settings];
+    pub const DOCK: [AppKind; 4] = [AppKind::Browser, AppKind::Files, AppKind::Terminal, AppKind::Settings];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -49,6 +51,7 @@ impl AppKind {
             AppKind::Terminal => "Terminal",
             AppKind::Calculator => "Calculator",
             AppKind::Clock => "Clock",
+            AppKind::Browser => "Browser",
         }
     }
     /// Icon gradient (top, bottom).
@@ -62,6 +65,7 @@ impl AppKind {
             AppKind::Terminal => (hex(0x3a3a3c), hex(0x0b0b0d)),
             AppKind::Calculator => (hex(0x3a3a3c), hex(0x111113)),
             AppKind::Clock => (hex(0x2c2c2e), hex(0x050506)),
+            AppKind::Browser => (hex(0x5ac8fa), hex(0x0a60ff)),
         }
     }
 }
@@ -416,7 +420,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
     let (title, can_back) = title(app, kind);
     match kind {
         // Full-bleed apps without a navigation bar.
-        AppKind::Calculator | AppKind::Photos => body(app, kind),
+        AppKind::Calculator | AppKind::Photos | AppKind::Browser => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
             let p = if matches!(kind, AppKind::Terminal | AppKind::Clock) { Palette::new(true) } else { p };
@@ -530,6 +534,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         }
         AppKind::Calculator => calculator_view(app),
         AppKind::Clock => clock_view(app),
+        AppKind::Browser => crate::browser_app::view(app),
     }
 }
 

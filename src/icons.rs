@@ -141,6 +141,24 @@ fn clock_face(hour_deg: f32, min_deg: f32, sec_deg: f32) -> String {
     s
 }
 
+/// An original compass glyph for the Browser icon.
+fn compass() -> String {
+    let mut s = String::from(r##"<circle cx="50" cy="50" r="35" fill="#fff"/><circle cx="50" cy="50" r="31" fill="none" stroke="#0a84ff" stroke-width="1.5" opacity=".35"/>"##);
+    for i in 0..36 {
+        let a = i as f32 / 36.0 * TAU;
+        let (r1, r2) = if i % 9 == 0 { (25.0, 31.0) } else { (28.0, 31.0) };
+        s.push_str(&format!(
+            r##"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#8e8e93" stroke-width="1.2"/>"##,
+            50.0 + r1 * a.cos(),
+            50.0 + r1 * a.sin(),
+            50.0 + r2 * a.cos(),
+            50.0 + r2 * a.sin()
+        ));
+    }
+    s.push_str(r##"<path d="M50 50L66 34 54 54z" fill="#ff3b30"/><path d="M50 50L34 66 46 46z" fill="#c7c7cc"/><path d="M66 34L46 46 34 66 54 54z" fill="none" stroke="#fff" stroke-width=".8"/><circle cx="50" cy="50" r="2.4" fill="#fff"/>"##);
+    s
+}
+
 fn glyph_for(kind: AppKind) -> String {
     match kind {
         AppKind::Files => r##"<path d="M20 34a7 7 0 0 1 7-7h16l7 7h23a7 7 0 0 1 7 7v27a7 7 0 0 1-7 7H27a7 7 0 0 1-7-7z" fill="#fff"/><path d="M20 42h60" stroke="#5ac8fa" stroke-width="2" opacity=".6"/>"##.into(),
@@ -153,6 +171,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::TouchLab => r##"<circle cx="50" cy="50" r="11" fill="#fff"/><circle cx="50" cy="50" r="22" fill="none" stroke="#fff" stroke-width="4" opacity=".75"/><circle cx="50" cy="50" r="33" fill="none" stroke="#fff" stroke-width="3" opacity=".4"/>"##.into(),
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
         AppKind::Clock => clock_face(300.0, 60.0, 160.0),
+        AppKind::Browser => compass(),
     }
 }
 
@@ -223,3 +242,11 @@ pub fn app_icon_faded<'a, M: 'a>(kind: AppKind, size: f32, opacity: f32) -> Elem
         .opacity(opacity.clamp(0.0, 1.0))
         .into()
 }
+
+// Browser toolbar glyphs.
+pub const RELOAD: &str = r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2"/>"#;
+pub const CHEVRON_FORWARD: &str = r#"<path d="M9.5 5.5L16 12l-6.5 6.5"/>"#;
+pub const SHARE: &str = r#"<path d="M12 3.5v11M8 7.2l4-3.7 4 3.7M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/>"#;
+pub const BOOK: &str = r#"<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13"/>"#;
+pub const TABS: &str = r#"<rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M7.5 4.5h10a2.5 2.5 0 0 1 2.5 2.5v10"/>"#;
+pub const COMPASS_OUTLINE: &str = r#"<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>"#;
