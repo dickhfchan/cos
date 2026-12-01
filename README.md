@@ -48,7 +48,11 @@ address bar with lock and host, a load-progress line, and a back / forward /
 bookmarks toolbar. A favourites start page is shown when no page is open.
 
 - Servo renders offscreen into a software GL context. Each new frame is read
-  back and shown as an image in the libcosmic UI.
+  back and shown in the libcosmic UI as horizontal strips under 2 MiB, so
+  iced uploads them in the same frame instead of on a worker thread (which
+  left the page blank between frames).
+- It identifies as a mobile browser (Servo's Android user agent) and honours
+  `<meta name="viewport">`, so sites serve their phone layout.
 - Input is real multi-touch. The page's finger set (from a touchscreen, or
   mouse-emulated with Option / Ctrl) is sent to Servo as touch events. Servo
   does the scrolling, fling, pinch zoom and tap-to-click itself, and pages

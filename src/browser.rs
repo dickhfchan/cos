@@ -24,7 +24,7 @@ use euclid::{Box2D, Point2D, Scale};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use servo::{
     Code, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent, LoadStatus, Location, Modifiers,
-    NamedKey, NavigationRequest, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, TouchEvent,
+    NamedKey, NavigationRequest, Preferences, UserAgentPlatform, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, TouchEvent,
     TouchEventType, TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta,
     WheelEvent, WheelMode,
 };
@@ -106,8 +106,9 @@ pub struct Browser {
     touches: HashMap<u64, Pt>,
     /// When the last finger lifted; Servo keeps flinging for a while.
     last_touch: Option<Instant>,
-    /// The latest rendered page.
-    pub frame: Option<img::Handle>,
+    /// The latest rendered page, as horizontal strips: (image, height in
+    /// pixels). See [`strips`].
+    pub frame: Vec<(img::Handle, u32)>,
     /// Showing our native start page instead of a web page.
     pub start_page: bool,
 }
@@ -125,7 +126,13 @@ impl Browser {
         ctx.make_current().map_err(|e| format!("make_current: {e:?}"))?;
 
         let (tx, rx) = unbounded();
-        let servo = ServoBuilder::default().event_loop_waker(Box::new(Waker(tx))).build();
+        // A phone browser: identify as mobile so sites serve their mobile
+        // layout, and honour `<meta name="viewport">`.
+        let mut prefs = Preferences::default();
+        prefs.user_agent = UserAgentPlatform::Android.to_user_agent_string();
+        prefs.viewport_meta_enabled = true;
+        prefs.dom_visual_viewport_enabled = true;
+        let servo = ServoBuilder::default().preferences(prefs).event_loop_waker(Box::new(Waker(tx))).build();
 
         let shared = Rc::new(Shared::default());
         let ctx_dyn: Rc<dyn RenderingContext> = ctx.clone();
@@ -150,7 +157,7 @@ impl Browser {
             pending_resize: None,
             touches: HashMap::new(),
             last_touch: None,
-            frame: None,
+            frame: Vec::new(),
             start_page: initial.is_none(),
         })
     }
@@ -199,7 +206,7 @@ impl Browser {
                 if let Ok(path) = std::env::var("COS_DUMP_FRAME") {
                     let _ = rgba.save(&path);
                 }
-                self.frame = Some(img::Handle::from_rgba(size.width, size.height, rgba.into_raw()));
+                self.frame = strips(size.width, rgba.into_raw());
                 true
             }
             None => false,
@@ -398,6 +405,22 @@ impl Browser {
 
 fn named_key(n: ikey::Named) -> Key {
     format!("{n:?}").parse::<NamedKey>().map(Key::Named).unwrap_or(Key::Named(NamedKey::Unidentified))
+}
+
+/// Splits a frame into horizontal strips small enough for iced to upload
+/// synchronously (< 2 MiB each). A larger image is uploaded on a worker
+/// thread and isn't drawn until it's ready; since every page frame is a new
+/// image, that made the page blank out between frames.
+fn strips(width: u32, rgba: Vec<u8>) -> Vec<(img::Handle, u32)> {
+    const MAX_BYTES: usize = 1_800_000;
+    let row = width as usize * 4;
+    let rows = (MAX_BYTES / row.max(1)).max(1);
+    rgba.chunks(rows * row)
+        .map(|c| {
+            let h = (c.len() / row) as u32;
+            (img::Handle::from_rgba(width, h, c.to_vec()), h)
+        })
+        .collect()
 }
 
 fn physical(viewport: Size, scale: f32) -> PhysicalSize<u32> {

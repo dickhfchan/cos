@@ -257,7 +257,7 @@ struct PageInfo {
     progress: Option<f32>,
     can_back: bool,
     can_forward: bool,
-    frame: Option<cosmic::iced::advanced::image::Handle>,
+    frame: Vec<(cosmic::iced::advanced::image::Handle, u32)>,
 }
 
 fn page_info(app: &App) -> PageInfo {
@@ -281,7 +281,7 @@ fn page_info(app: &App) -> PageInfo {
         progress: None,
         can_back: false,
         can_forward: false,
-        frame: None,
+        frame: Vec::new(),
     }
 }
 
@@ -297,14 +297,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
             "Browser not built",
             "This build was made without the Servo engine. Rebuild with the default `browser` feature.",
         )
-    } else if info.start_page || info.frame.is_none() {
+    } else if info.start_page || info.frame.is_empty() {
         start_page(app, &p, info.start_page)
     } else {
-        widget::image(info.frame.clone().unwrap())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(cosmic::iced::ContentFit::Fill)
-            .into()
+        widget::Column::with_children(info.frame.iter().map(|(h, rows)| {
+            widget::image(h.clone())
+                .width(Length::Fill)
+                .height(Length::FillPortion((*rows).min(u16::MAX as u32) as u16))
+                .content_fit(cosmic::iced::ContentFit::Fill)
+                .into()
+        }))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     };
 
     // The page area reports its size to Servo and forwards fingers, wheel
