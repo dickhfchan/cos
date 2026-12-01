@@ -170,14 +170,14 @@ fn glyph_for(kind: AppKind) -> String {
         ),
         AppKind::TouchLab => r##"<circle cx="50" cy="50" r="11" fill="#fff"/><circle cx="50" cy="50" r="22" fill="none" stroke="#fff" stroke-width="4" opacity=".75"/><circle cx="50" cy="50" r="33" fill="none" stroke="#fff" stroke-width="3" opacity=".4"/>"##.into(),
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
-        AppKind::Clock => clock_face(300.0, 60.0, 160.0),
+        AppKind::Clock => clock_icon(),
         AppKind::Browser => compass(),
         AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
         // The 24px glyphs from the apps, scaled up and filled white.
         AppKind::Music => MUSIC_ART.into(),
         AppKind::Weather => r##"<circle cx="42" cy="40" r="13" fill="#ffd60a"/><path d="M34 74a13 13 0 0 1 1-26 17 17 0 0 1 32 4 11 11 0 0 1 1 22z" fill="#fff"/>"##.into(),
-        AppKind::Camera => r##"<path d="M38 33l4-7h16l4 7z" fill="#2c2c2e"/><rect x="18" y="32" width="64" height="42" rx="9" fill="#2c2c2e"/><circle cx="50" cy="53" r="14" fill="#636366" stroke="#d1d1d6" stroke-width="3.5"/><circle cx="50" cy="53" r="6" fill="#1c1c1e"/><circle cx="71" cy="41" r="2.5" fill="#ffd60a"/>"##.into(),
+        AppKind::Camera => CAMERA_ART.into(),
         AppKind::Notes => r##"<rect x="0" y="0" width="100" height="27" fill="#ffd426"/><path d="M0 27h100" stroke="#e0b400" stroke-width="1.5"/><path d="M14 44h72M14 58h72M14 72h72M14 86h50" stroke="#d6d0bd" stroke-width="2.5"/>"##.into(),
         AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
         AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
@@ -231,6 +231,82 @@ const PHOTOS_ART: &str = concat!(
     r##"<rect x="30" y="61.5" width="44" height="4.5" fill="url(#lake)"/><path d="M36 63.5h8M52 64.5h10" stroke="#fff" stroke-opacity=".55" stroke-width=".9" stroke-linecap="round"/>"##,
     r##"</g></g></g>"##,
 );
+
+/// Camera: a dark camera body with a textured grip band, shutter button
+/// and flash, and a layered lens (metal ring, glass with reflections), on
+/// brushed silver.
+const CAMERA_ART: &str = concat!(
+    r##"<defs><linearGradient id="cb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f4f7"/><stop offset="1" stop-color="#a9a9b2"/></linearGradient>"##,
+    r##"<radialGradient id="ch" cx=".25" cy=".15" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>"##,
+    r##"<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#55555a"/><stop offset=".18" stop-color="#3a3a3e"/><stop offset="1" stop-color="#1b1b1e"/></linearGradient>"##,
+    r##"<radialGradient id="ring" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f2f2f5"/><stop offset=".6" stop-color="#a1a1a8"/><stop offset="1" stop-color="#5c5c63"/></radialGradient>"##,
+    r##"<radialGradient id="glass" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#3a4f8f"/><stop offset=".45" stop-color="#16203f"/><stop offset="1" stop-color="#030409"/></radialGradient>"##,
+    r##"<linearGradient id="flash" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffe7a3"/></linearGradient>"##,
+    r##"<pattern id="grip" width="2.6" height="2.6" patternUnits="userSpaceOnUse"><circle cx="1.3" cy="1.3" r=".45" fill="#000" opacity=".35"/></pattern>"##,
+    shadow_filter!("cs", "2.4", "2.6", ".35"),
+    r##"</defs><rect width="100" height="100" fill="url(#cb)"/><rect width="100" height="100" fill="url(#ch)"/>"##,
+    r##"<g filter="url(#cs)"><rect x="19" y="28.5" width="10" height="6" rx="1.6" fill="#8e8e95"/>"##,
+    r##"<path d="M34 34l4.5-8.5a3 3 0 0 1 2.6-1.5h17.8a3 3 0 0 1 2.6 1.5L66 34z" fill="url(#body)"/>"##,
+    r##"<rect x="13" y="33" width="74" height="47" rx="10" fill="url(#body)"/></g>"##,
+    r##"<rect x="13" y="47" width="74" height="21" fill="#232326"/><rect x="13" y="47" width="74" height="21" fill="url(#grip)"/>"##,
+    r##"<path d="M23 35.5h54" stroke="#fff" stroke-opacity=".18" stroke-width="1" stroke-linecap="round"/>"##,
+    r##"<rect x="70" y="37.5" width="10" height="6.5" rx="1.6" fill="url(#flash)"/><circle cx="22" cy="40.5" r="1.8" fill="#ff453a"/>"##,
+    r##"<circle cx="50" cy="57" r="18.5" fill="#111113"/><circle cx="50" cy="57" r="16.5" fill="url(#ring)"/><circle cx="50" cy="57" r="13" fill="#0b0b0d"/>"##,
+    r##"<circle cx="50" cy="57" r="11" fill="url(#glass)"/><circle cx="50" cy="57" r="5" fill="#05060b" opacity=".7"/>"##,
+    r##"<ellipse cx="45.5" cy="52.5" rx="4" ry="2.6" transform="rotate(-35 45.5 52.5)" fill="#fff" opacity=".6"/><circle cx="54.5" cy="61.5" r="1.6" fill="#b48cff" opacity=".7"/><circle cx="56.5" cy="58.5" r=".9" fill="#7fd1ff" opacity=".7"/>"##,
+);
+
+/// Clock: a bezelled white dial with 60 minute and 12 hour marks, shaded
+/// hands at 10:09 and an orange second hand with a counterweight.
+fn clock_icon() -> String {
+    let mut s = String::from(concat!(
+        r##"<defs><radialGradient id="kb" cx=".5" cy=".4" r=".75"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#040405"/></radialGradient>"##,
+        r##"<linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5a5f"/><stop offset=".5" stop-color="#1c1c1e"/><stop offset="1" stop-color="#3a3a3c"/></linearGradient>"##,
+        r##"<radialGradient id="dial" cx=".45" cy=".38" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset=".85" stop-color="#f2f2f5"/><stop offset="1" stop-color="#d9d9df"/></radialGradient>"##,
+        r##"<filter id="hs" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur in="SourceAlpha" stdDeviation="1"/><feOffset dy="1.2"/><feComponentTransfer><feFuncA type="linear" slope=".3"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>"##,
+        r##"</defs><rect width="100" height="100" fill="url(#kb)"/>"##,
+        r##"<circle cx="50" cy="50" r="41" fill="url(#bezel)"/><circle cx="50" cy="50" r="38" fill="url(#dial)"/>"##,
+    ));
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        let major = i % 5 == 0;
+        let (r1, w, col) = if i % 15 == 0 {
+            (28.5, 3.0, "#1c1c1e")
+        } else if major {
+            (30.0, 2.2, "#1c1c1e")
+        } else {
+            (33.0, 0.7, "#8e8e93")
+        };
+        let r2 = 35.0;
+        s.push_str(&format!(
+            r##"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{col}" stroke-width="{w}" stroke-linecap="{}"/>"##,
+            50.0 + r1 * a.cos(),
+            50.0 + r1 * a.sin(),
+            50.0 + r2 * a.cos(),
+            50.0 + r2 * a.sin(),
+            if major { "round" } else { "butt" }
+        ));
+    }
+    let hand = |deg: f32, back: f32, len: f32, w: f32, col: &str| {
+        let a = deg.to_radians() - FRAC_PI_2;
+        format!(
+            r##"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{col}" stroke-width="{w}" stroke-linecap="round"/>"##,
+            50.0 - back * a.cos(),
+            50.0 - back * a.sin(),
+            50.0 + len * a.cos(),
+            50.0 + len * a.sin()
+        )
+    };
+    // 10:09:35, the classic display time.
+    s.push_str(r##"<g filter="url(#hs)">"##);
+    s.push_str(&hand(304.5, 3.0, 18.0, 4.8, "#1c1c1e"));
+    s.push_str(&hand(54.0, 3.0, 28.0, 3.2, "#1c1c1e"));
+    s.push_str(&hand(210.0, 8.0, 31.0, 1.3, "#ff9500"));
+    let a = 210f32.to_radians() - FRAC_PI_2;
+    s.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="2.3" fill="#ff9500"/>"##, 50.0 - 7.0 * a.cos(), 50.0 - 7.0 * a.sin()));
+    s.push_str(r##"<circle cx="50" cy="50" r="3.2" fill="#ff9500"/><circle cx="50" cy="50" r="1.2" fill="#fff"/></g>"##);
+    s
+}
 
 /// Music: a glossy beamed double note with sound rings, on a deep
 /// pink-to-crimson gradient with a soft highlight.
