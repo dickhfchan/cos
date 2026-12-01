@@ -31,6 +31,11 @@ pub enum AppKind {
     Contacts,
     Calendar,
     Messages,
+    Music,
+    Weather,
+    Camera,
+    Notes,
+    Reminders,
     /// The app store.
     Store,
     /// A web app from the store catalog (index into [`WEB_APPS`]); it opens
@@ -126,7 +131,7 @@ pub const WEB_APPS: [WebApp; 8] = [
     },
     WebApp {
         id: "weather",
-        name: "Weather",
+        name: "wttr.in",
         url: "https://wttr.in/",
         subtitle: "Forecast for where you are",
         category: "Weather",
@@ -137,7 +142,12 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 13] = [
+    pub const ALL: [AppKind; 18] = [
+        AppKind::Music,
+        AppKind::Weather,
+        AppKind::Camera,
+        AppKind::Notes,
+        AppKind::Reminders,
         AppKind::Phone,
         AppKind::Messages,
         AppKind::Contacts,
@@ -169,6 +179,11 @@ impl AppKind {
             AppKind::Contacts => "Contacts",
             AppKind::Calendar => "Calendar",
             AppKind::Messages => "Messages",
+            AppKind::Music => "Music",
+            AppKind::Weather => "Weather",
+            AppKind::Camera => "Camera",
+            AppKind::Notes => "Notes",
+            AppKind::Reminders => "Reminders",
             AppKind::Web(i) => WEB_APPS[i as usize].name,
         }
     }
@@ -177,7 +192,18 @@ impl AppKind {
     pub fn removable(self) -> bool {
         matches!(
             self,
-            AppKind::Photos | AppKind::TouchLab | AppKind::Calculator | AppKind::Clock | AppKind::Contacts | AppKind::Calendar | AppKind::Web(_)
+            AppKind::Photos
+                | AppKind::TouchLab
+                | AppKind::Calculator
+                | AppKind::Clock
+                | AppKind::Contacts
+                | AppKind::Calendar
+                | AppKind::Music
+                | AppKind::Weather
+                | AppKind::Camera
+                | AppKind::Notes
+                | AppKind::Reminders
+                | AppKind::Web(_)
         )
     }
 
@@ -212,6 +238,11 @@ impl AppKind {
             AppKind::Messages => (hex(0x72ee82), hex(0x1cc23a)),
             AppKind::Contacts => (hex(0xd6d6db), hex(0x8e8e93)),
             AppKind::Calendar => (hex(0xffffff), hex(0xececf0)),
+            AppKind::Music => (hex(0xff6b81), hex(0xfa233b)),
+            AppKind::Weather => (hex(0x5ac8fa), hex(0x1a6fe0)),
+            AppKind::Camera => (hex(0xdcdce1), hex(0x9a9aa0)),
+            AppKind::Notes => (hex(0xfffdf5), hex(0xf2eee0)),
+            AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
             AppKind::Web(i) => {
                 let (a, b) = WEB_APPS[i as usize].colors;
                 (hex(a), hex(b))
@@ -578,7 +609,12 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Phone
         | AppKind::Contacts
         | AppKind::Calendar
-        | AppKind::Messages => body(app, kind),
+        | AppKind::Messages
+        | AppKind::Music
+        | AppKind::Weather
+        | AppKind::Camera
+        | AppKind::Notes
+        | AppKind::Reminders => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
             let p = if matches!(kind, AppKind::Terminal | AppKind::Clock) { Palette::new(true) } else { p };
@@ -698,6 +734,11 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Contacts => crate::pim_view::contacts(app),
         AppKind::Calendar => crate::pim_view::calendar(app),
         AppKind::Messages => crate::pim_view::messages(app),
+        AppKind::Music => crate::music::view(app),
+        AppKind::Weather => crate::weather::view(app),
+        AppKind::Camera => crate::camera::view(app),
+        AppKind::Notes => crate::notes::view(app),
+        AppKind::Reminders => crate::reminders::view(app),
         // Web apps run in the Browser and never show on their own.
         AppKind::Web(_) => crate::browser_app::view(app),
     }

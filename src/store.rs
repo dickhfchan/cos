@@ -23,17 +23,32 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 9] = [
+pub const DEFAULT_HOME: [AppKind; 14] = [
     AppKind::Calendar,
     AppKind::Photos,
+    AppKind::Camera,
     AppKind::Clock,
+    AppKind::Weather,
+    AppKind::Notes,
+    AppKind::Reminders,
+    AppKind::Music,
     AppKind::Contacts,
     AppKind::Files,
-    AppKind::Terminal,
     AppKind::Calculator,
-    AppKind::TouchLab,
     AppKind::Store,
+    AppKind::Terminal,
+    AppKind::TouchLab,
 ];
+
+/// Apps added after the first saved app lists existed: a list saved
+/// without a `seen:` line hasn't seen these, so they're added to it.
+const ADDED_LATER: [AppKind; 5] = [AppKind::Music, AppKind::Weather, AppKind::Camera, AppKind::Notes, AppKind::Reminders];
+
+/// Every app id the store knows about (saved as `seen:` so apps added in
+/// later versions can be put on the home screen once).
+fn known_ids() -> Vec<String> {
+    AppKind::ALL.iter().map(|k| k.id()).chain((0..WEB_APPS.len()).map(|i| AppKind::Web(i as u8).id())).collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StoreTab {
@@ -114,6 +129,31 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Productivity",
             "An A–Z list with search, contact cards with call and message buttons, favourites, and adding and deleting contacts.",
         ),
+        AppKind::Music => (
+            "Your songs, and a few of ours",
+            "Music",
+            "Plays mp3, m4a, FLAC, Ogg and WAV files from ~/Music, plus three short pieces synthesized in code. Control playback from Control Center too.",
+        ),
+        AppKind::Weather => (
+            "Live forecasts",
+            "Weather",
+            "Current conditions, the next 24 hours and 10 days for the cities you choose, from Open-Meteo. It never uses your location.",
+        ),
+        AppKind::Camera => (
+            "Take photos",
+            "Photo & Video",
+            "A live viewfinder from your computer's camera. Photos are saved to ~/Pictures/cos-mobile and open in Photos.",
+        ),
+        AppKind::Notes => (
+            "Jot things down",
+            "Productivity",
+            "Plain-text notes with search. Each note is saved as a text file as you type.",
+        ),
+        AppKind::Reminders => (
+            "Never forget",
+            "Productivity",
+            "A checklist with due days: end a reminder with “today” or “tomorrow”.",
+        ),
         AppKind::Calendar => (
             "Your days at a glance",
             "Productivity",
@@ -133,6 +173,11 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Clock,
             AppKind::Contacts,
             AppKind::Calendar,
+            AppKind::Music,
+            AppKind::Weather,
+            AppKind::Camera,
+            AppKind::Notes,
+            AppKind::Reminders,
             AppKind::Phone,
             AppKind::Messages,
             AppKind::Browser,
@@ -158,6 +203,19 @@ pub fn load_installed() -> Vec<AppKind> {
         Some(s) => {
             let mut apps: Vec<AppKind> =
                 s.lines().filter_map(|l| AppKind::from_id(l.trim())).filter(|k| !AppKind::DOCK.contains(k)).collect();
+            // New apps (not seen when the list was saved) go on the home
+            // screen once; apps the user removed stay removed.
+            let seen: Option<Vec<String>> =
+                s.lines().find_map(|l| l.strip_prefix("seen:")).map(|v| v.split(',').map(|x| x.trim().to_string()).collect());
+            for k in DEFAULT_HOME {
+                let new = match &seen {
+                    Some(seen) => !seen.contains(&k.id()),
+                    None => ADDED_LATER.contains(&k),
+                };
+                if new && !apps.contains(&k) {
+                    apps.push(k);
+                }
+            }
             // Apps that can't be removed are always there (also covers apps
             // that moved out of the dock).
             for k in AppKind::ALL {
@@ -188,7 +246,8 @@ impl App {
             let _ = std::fs::create_dir_all(dir);
         }
         let ids: Vec<String> = self.installed.iter().map(|k| k.id()).collect();
-        if let Err(e) = std::fs::write(&path, ids.join("\n") + "\n") {
+        let text = format!("{}\nseen:{}\n", ids.join("\n"), known_ids().join(","));
+        if let Err(e) = std::fs::write(&path, text) {
             eprintln!("couldn't save installed apps to {}: {e}", path.display());
         }
     }

@@ -139,12 +139,19 @@ pub enum Message {
     Browser(crate::browser_app::BrowserMsg),
     Store(crate::store::StoreMsg),
     Pim(crate::pim::PimMsg),
+    Music(crate::music::MusicMsg),
+    Weather(crate::weather::WeatherMsg),
+    Camera(crate::camera::CameraMsg),
+    Notes(crate::notes::NotesMsg),
+    Reminders(crate::reminders::RemMsg),
     /// Debug: a rendered screenshot of the window (COS_SHOT).
     Shot(cosmic::iced::window::Screenshot),
     // iOS extras
     Torch,
     LockCamera,
     PlayPause,
+    MusicNext,
+    MusicPrev,
     Toggle(Qs),
     Brightness(f32),
     Volume(f32),
@@ -180,7 +187,7 @@ pub struct App {
     pub locked: bool,
     pub lock_t: Anim,
     pub app_t: Anim,
-    pub page_t: Anim, // home page index (0..PAGES-1)
+    pub page_t: Anim, // home page index (0..page_count()-1; the last is the App Library)
     pub panel_t: Anim,
     pub switcher_t: Anim,
     pub sw_scroll: Anim, // card index at screen centre
@@ -197,7 +204,6 @@ pub struct App {
     pub back_x: Anim,                   // interactive back: app slides with the finger
     pub panel_kind: PanelKind,
     pub torch: bool,
-    pub playing: bool,
     pub home_drag_y: Anim,
     /// A bottom-edge drag is in progress inside an app.
     pub home_dragging: bool,
@@ -235,6 +241,11 @@ pub struct App {
     pub store: crate::store::StoreState,
     /// Phone, Contacts, Messages and Calendar data and UI state.
     pub pim: crate::pim::Pim,
+    pub music: crate::music::MusicState,
+    pub weather: crate::weather::WeatherState,
+    pub camera: crate::camera::CameraState,
+    pub notes: crate::notes::NotesState,
+    pub reminders: crate::reminders::RemState,
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
@@ -242,7 +253,6 @@ pub struct App {
     last_frame: Option<Instant>,
 }
 
-pub const PAGES: usize = 2;
 
 impl App {
     pub fn mode(&self) -> Mode {
@@ -374,7 +384,7 @@ impl App {
             self.lock_t.set(0.0);
         }
         match screen {
-            "library" => self.page_t.set(1.0),
+            "library" => self.page_t.set((self.page_count() - 1) as f32),
             "control" | "notifications" => {
                 self.panel_kind = if screen == "control" { PanelKind::Control } else { PanelKind::Notifications };
                 self.panel_t.set(1.0);
@@ -397,6 +407,11 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Home pages: the first page, any further app pages, the App Library.
+    pub fn page_count(&self) -> usize {
+        crate::view::app_pages(self).len() + 1
     }
 
     pub fn current_app(&self) -> Option<AppKind> {
@@ -462,6 +477,7 @@ impl App {
             self.browser.swipe_x,
             self.browser.reflow_t,
             self.browser.pull_y,
+            self.camera.flash,
         ]
         .iter()
         .any(Anim::moving)
@@ -571,6 +587,17 @@ impl App {
             return;
         }
         if self.pim_back(self.current_app()) {
+            return;
+        }
+        if self.current_app() == Some(AppKind::Notes) && self.notes_back() {
+            return;
+        }
+        if self.current_app() == Some(AppKind::Weather) && self.weather.list {
+            self.weather.list = false;
+            return;
+        }
+        if self.current_app() == Some(AppKind::Music) && self.music.now_playing {
+            self.music.now_playing = false;
             return;
         }
         if !self.apps.back(self.current_app()) {
@@ -752,7 +779,7 @@ impl App {
                 }
                 match self.home_axis {
                     Some(Axis::H) => {
-                        let max = (PAGES - 1) as f32;
+                        let max = (self.page_count() - 1) as f32;
                         let mut v = self.page_base - translation.x / w;
                         // Rubber-band past the ends.
                         if v < 0.0 {
@@ -914,7 +941,6 @@ impl cosmic::Application for App {
             back_x: Anim::at(0.0),
             panel_kind: PanelKind::Notifications,
             torch: false,
-            playing: false,
             home_drag_y: Anim::at(0.0),
             home_dragging: false,
             swipe3: 0.0,
@@ -946,6 +972,11 @@ impl cosmic::Application for App {
             browser: Default::default(),
             store: Default::default(),
             pim: crate::pim::Pim::new(),
+            music: crate::music::MusicState::new(),
+            weather: crate::weather::WeatherState::new(),
+            camera: Default::default(),
+            notes: crate::notes::NotesState::new(),
+            reminders: crate::reminders::RemState::new(),
             installed: crate::store::load_installed(),
             last_frame: None,
         };
@@ -993,7 +1024,13 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
         ];
         subs.push(self.browser_subscription());
-        if self.animating() || self.apps.stopwatch_running() || self.browser_animating() || self.store_animating() {
+        if self.animating()
+            || self.apps.stopwatch_running()
+            || self.browser_animating()
+            || self.store_animating()
+            || self.camera_animating()
+            || self.camera_wants_start()
+        {
             subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
         }
         Subscription::batch(subs)
@@ -1039,11 +1076,13 @@ impl App {
                     &mut self.browser.swipe_x,
                     &mut self.browser.reflow_t,
                     &mut self.browser.pull_y,
+                    &mut self.camera.flash,
                 ] {
                     a.step(dt);
                 }
                 self.browser_after_frame();
                 self.store_frame();
+                self.camera_frame();
                 if !self.animating() {
                     self.last_frame = None;
                 }
@@ -1072,7 +1111,11 @@ impl App {
                         });
                     }
                 }
-                return Task::batch([layout, poll, self.browser_ensure(), shot]);
+                self.music_tick();
+                self.camera_frame();
+                // Weather refreshes stale forecasts while it's open.
+                let weather = if self.current_app() == Some(AppKind::Weather) { self.weather_refresh(false) } else { Task::none() };
+                return Task::batch([layout, poll, self.browser_ensure(), shot, weather]);
             }
             Message::Monitor(m) => return self.on_monitor(m),
             Message::SetLayout(p) => return self.set_layout(p),
@@ -1097,7 +1140,9 @@ impl App {
                 self.qs_open = false;
             }
             Message::Torch => self.torch = !self.torch,
-            Message::PlayPause => self.playing = !self.playing,
+            Message::PlayPause => self.music_update(crate::music::MusicMsg::Toggle),
+            Message::MusicNext => self.music_update(crate::music::MusicMsg::Next),
+            Message::MusicPrev => self.music_update(crate::music::MusicMsg::Prev),
             Message::LockCamera => {
                 self.locked = false;
                 self.lock_t.to(0.0);
@@ -1119,6 +1164,11 @@ impl App {
             Message::Browser(m) => return self.browser_update(m),
             Message::Store(m) => self.store_update(m),
             Message::Pim(m) => return self.pim_update(m),
+            Message::Music(m) => self.music_update(m),
+            Message::Weather(m) => return self.weather_update(m),
+            Message::Camera(m) => self.camera_update(m),
+            Message::Notes(m) => return self.notes_update(m),
+            Message::Reminders(m) => return self.reminders_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {
                     save_png(&path, shot.size.width, shot.size.height, &shot.rgba);
@@ -1153,7 +1203,10 @@ impl App {
                 }
             },
             Message::Brightness(b) => self.brightness = b,
-            Message::Volume(v) => self.volume = v,
+            Message::Volume(v) => {
+                self.volume = v;
+                self.music.set_volume(v);
+            }
             Message::Accent(i) => {
                 self.accent = i;
                 return self.apply_theme();

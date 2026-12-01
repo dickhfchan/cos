@@ -13,7 +13,7 @@ use cosmic::{Element, theme};
 use crate::apps::{self, AppKind};
 use crate::icons;
 use crate::ios::{self, Palette, alpha, hex, t};
-use crate::shell::{App, INDICATOR_H, Message, PAGES, PanelKind, Qs, STATUS_H};
+use crate::shell::{App, INDICATOR_H, Message, PanelKind, Qs, STATUS_H};
 use crate::touch::touch_surface;
 use crate::widgets::{pill_slider, transform};
 
@@ -25,9 +25,10 @@ pub const WALLPAPERS: [((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)); 3] = [
 ];
 
 pub const WHITE: Color = Color::WHITE;
-/// Home-screen app rows: at most this many (the rest are in the App
-/// Library), each this tall, this far apart.
+/// App rows on the first home page (under the widgets) and on each
+/// further page; each row is this tall, this far apart.
 const HOME_ROWS: usize = 3;
+const PAGE_ROWS: usize = 6;
 const APP_ROW_H: f32 = ICON + 24.0;
 const APP_ROW_SP: f32 = 14.0;
 
@@ -253,16 +254,25 @@ pub fn icon_frame(app: &App, kind: AppKind) -> Option<(f32, f32, f32)> {
         let y = h - DOCK_BOTTOM - DOCK_H / 2.0;
         return Some((x, y, ICON));
     }
-    let i = home_apps(app).iter().position(|k| *k == kind)?;
+    let (page, i) = app_pages(app).iter().enumerate().find_map(|(p, apps)| apps.iter().position(|k| *k == kind).map(|i| (p, i)))?;
     let (col, row) = ((i % 4) as f32, (i / 4) as f32);
-    let x = SIDE + ICON / 2.0 + col * (ICON + g.sp) - app.page_t.v * w;
-    let y = STATUS_H + 10.0 + g.ws + 22.0 + 20.0 + ICON / 2.0 + row * (APP_ROW_H + APP_ROW_SP);
+    let x = SIDE + ICON / 2.0 + col * (ICON + g.sp) + (page as f32 - app.page_t.v) * w;
+    let top = if page == 0 { STATUS_H + 10.0 + g.ws + 22.0 + 20.0 } else { STATUS_H + 10.0 };
+    let y = top + ICON / 2.0 + row * (APP_ROW_H + APP_ROW_SP);
     Some((x, y, ICON))
 }
 
-/// The apps shown on the first home page.
+/// Home-screen apps split into pages: the first page has room for
+/// `HOME_ROWS` rows under the widgets, later pages `PAGE_ROWS` rows.
+pub fn app_pages(app: &App) -> Vec<&[AppKind]> {
+    let first = app.installed.len().min(HOME_ROWS * 4);
+    let mut pages = vec![&app.installed[..first]];
+    pages.extend(app.installed[first..].chunks(PAGE_ROWS * 4));
+    pages
+}
+
 fn home_apps(app: &App) -> &[AppKind] {
-    &app.installed[..app.installed.len().min(HOME_ROWS * 4)]
+    app_pages(app)[0]
 }
 
 // ---------------------------------------------------------------------------
@@ -393,6 +403,21 @@ fn page_home(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// A further home page: a grid of app icons.
+fn page_apps<'a>(app: &'a App, apps: &'a [AppKind]) -> Element<'a, Message> {
+    let g = geo(app);
+    let cell = ICON + g.sp;
+    let grid = apps.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
+        c.push(chunk.iter().fold(row![], |r, k| {
+            r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+        }))
+    });
+    container(grid)
+        .padding([10.0, SIDE - g.sp / 2.0, 0.0, SIDE - g.sp / 2.0])
+        .width(Length::Fixed(app.size.width))
+        .into()
+}
+
 /// The App Library: apps grouped into category folders.
 fn page_library(app: &App) -> Element<'_, Message> {
     let g = geo(app);
@@ -455,7 +480,7 @@ fn page_pill(app: &App) -> Element<'_, Message> {
     let swiping = app.page_t.moving() || app.home_axis.is_some();
     let inner: Element<'_, Message> = if swiping {
         let mut r = row![].spacing(9).align_y(Alignment::Center);
-        for i in 0..PAGES {
+        for i in 0..app.page_count() {
             let near = 1.0 - (app.page_t.v - i as f32).abs().min(1.0);
             r = r.push(
                 container(widget::space::horizontal())
@@ -497,9 +522,14 @@ fn dock(app: &App) -> Element<'_, Message> {
 fn home_layer(app: &App) -> Element<'_, Message> {
     let (w, h) = (app.size.width, app.size.height);
     let g = geo(app);
-    let pages = transform(row![page_home(app), page_library(app)])
+    let mut strip = row![page_home(app)];
+    for apps in app_pages(app).into_iter().skip(1) {
+        strip = strip.push(page_apps(app, apps));
+    }
+    strip = strip.push(page_library(app));
+    let pages = transform(strip)
         .size(Length::Fill, Length::Fixed(g.pages_h))
-        .inner(Size::new(w * PAGES as f32, g.pages_h))
+        .inner(Size::new(w * app.page_count() as f32, g.pages_h))
         .offset(-app.page_t.v * w, 0.0);
 
     let content = column![status_bar(app, WHITE), pages, page_pill(app), dock(app), spacer(DOCK_BOTTOM)];
@@ -515,7 +545,7 @@ fn home_layer(app: &App) -> Element<'_, Message> {
 // Apps
 
 fn dark_app(kind: AppKind) -> bool {
-    matches!(kind, AppKind::Calculator | AppKind::Clock | AppKind::Photos | AppKind::Terminal)
+    matches!(kind, AppKind::Calculator | AppKind::Clock | AppKind::Photos | AppKind::Terminal | AppKind::Camera | AppKind::Weather)
 }
 
 /// A full-screen app with status bar and home indicator. `radius` is the
@@ -523,7 +553,10 @@ fn dark_app(kind: AppKind) -> bool {
 pub fn app_screen(app: &App, kind: AppKind, radius: f32) -> Element<'_, Message> {
     let p = ios::palette(app);
     // The in-call screen is dark whatever the theme.
-    let dark = dark_app(kind) || (kind == AppKind::Phone && app.pim.call.is_some());
+    let dark = dark_app(kind)
+        || (kind == AppKind::Phone && app.pim.call.is_some())
+        || (kind == AppKind::Music && app.music.now_playing && app.music.current.is_some())
+        || (kind == AppKind::Weather && !app.weather.list);
     let fg = if dark { WHITE } else { p.label };
     let bg = if dark {
         Color::BLACK
@@ -801,15 +834,15 @@ fn control_center(app: &App) -> Element<'_, Message> {
     };
     let playing = module(
         column![
-            t(if app.playing { "Ambient Drift" } else { "Not Playing" }, 15.0, Weight::Semibold, WHITE),
-            t(if app.playing { "COSMIC FM" } else { "" }, 13.0, Weight::Normal, alpha(WHITE, 0.6)),
+            t(app.music.track().map(|t| t.title.clone()).unwrap_or_else(|| "Not Playing".into()), 15.0, Weight::Semibold, WHITE),
+            t(app.music.track().map(|t| t.artist.clone()).unwrap_or_default(), 13.0, Weight::Normal, alpha(WHITE, 0.6)),
             widget::space::vertical(),
             row![
-                ctl(icons::BACKWARD, Message::PlayPause),
+                ctl(icons::BACKWARD, Message::MusicPrev),
                 widget::space::horizontal(),
-                ctl(if app.playing { r#"<rect x="6" y="5" width="4" height="14" rx="1" fill="COLOR"/><rect x="14" y="5" width="4" height="14" rx="1" fill="COLOR"/>"# } else { icons::PLAY }, Message::PlayPause),
+                ctl(if app.music.playing() { r#"<rect x="6" y="5" width="4" height="14" rx="1" fill="COLOR"/><rect x="14" y="5" width="4" height="14" rx="1" fill="COLOR"/>"# } else { icons::PLAY }, Message::PlayPause),
                 widget::space::horizontal(),
-                ctl(icons::FORWARD, Message::PlayPause),
+                ctl(icons::FORWARD, Message::MusicNext),
             ]
             .align_y(Alignment::Center),
         ]

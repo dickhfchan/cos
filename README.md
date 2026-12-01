@@ -100,6 +100,33 @@ the home screen.
   `messages.tsv`, `events.tsv`). On first run they start with a few
   fictional examples (555-01xx numbers).
 
+## Music, Weather, Camera, Notes and Reminders
+
+- **Music** plays mp3, m4a/AAC, FLAC, Ogg and WAV files from `~/Music`
+  (rodio + Symphonia), plus three short pieces synthesized in code so
+  there's always something to play. Library list, mini player, a
+  now-playing screen with seek bar, and auto-advance. Control Center's
+  now-playing module and volume slider control the same player.
+- **Weather** shows live conditions, the next 24 hours and 10 days from
+  [Open-Meteo](https://open-meteo.com) (no API key). It starts with
+  London, New York and Tokyo; search to add cities, remove them from the
+  list. It never uses your location. Cities are saved in
+  `~/.config/cos-mobile/weather.tsv`.
+- **Camera** shows a live viewfinder from the computer's camera (nokhwa:
+  AVFoundation on macOS, V4L2 on Linux) and saves photos as PNG to
+  `~/Pictures/cos-mobile/`; tap the thumbnail to open the last one in
+  Photos. macOS asks for camera permission the first time. It's the
+  `camera` cargo feature (on by default).
+- **Notes**: plain-text notes with search and a multi-line editor; each
+  note is saved as a text file in `~/.config/cos-mobile/notes/` as you
+  type. The first line is the title.
+- **Reminders**: a checklist with due days (end a reminder with "today"
+  or "tomorrow"), show/clear completed; saved in
+  `~/.config/cos-mobile/reminders.tsv`.
+
+With more apps than fit under the widgets, the home screen gains a second
+page of icons before the App Library.
+
 ## Store
 
 The **Store** app (home screen) installs and removes apps, in the iOS
@@ -110,10 +137,11 @@ ring → OPEN buttons.
   Docs, OpenStreetMap, Weather) get their own icon and open their site in
   the Browser, switching to their tab if it's already open.
 - **Optional built-in apps** (Photos, Touch Lab, Calculator, Clock,
-  Contacts, Calendar) can be removed from their app page and reinstalled.
+  Contacts, Calendar, Music, Weather, Camera, Notes, Reminders) can be
+  removed from their app page and reinstalled.
   The dock apps, Files, Terminal and the Store stay.
-- Installed apps go on the home screen (up to three rows; the gestures
-  card makes room), in the App Library (a Web Apps folder and Recently
+- Installed apps go on the home screen (three rows under the widgets, then
+  further pages), in the App Library (a Web Apps folder and Recently
   Added) and in the desktop launcher. The list is saved in
   `~/.config/cos-mobile/apps`.
 - Nothing is downloaded, so installing is a short animation.
@@ -161,6 +189,11 @@ natively with per-finger ids.
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
 | `src/pim.rs` | Contacts, calls, messages and events: storage, state and updates |
 | `src/pim_view.rs` | The Phone, Contacts, Messages and Calendar screens |
+| `src/music.rs` | Music: library scan, synthesized tracks, rodio playback, views |
+| `src/weather.rs` | Weather: Open-Meteo forecasts and city search, views |
+| `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
+| `src/notes.rs` | Notes: storage and editor |
+| `src/reminders.rs` | Reminders: storage and checklist |
 | `src/store.rs` | The Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |

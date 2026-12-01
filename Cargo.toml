@@ -10,10 +10,12 @@ name = "cos"
 path = "src/main.rs"
 
 [features]
-default = ["browser"]
+default = ["browser", "camera"]
 # The Servo-powered Browser app. It's a large build (SpiderMonkey, WebRender, ...),
 # so it can be left out with `--no-default-features`.
-browser = ["dep:servo", "dep:euclid", "dep:url", "dep:dpi", "dep:rustls", "dep:futures-channel"]
+browser = ["dep:servo", "dep:euclid", "dep:url", "dep:dpi", "dep:rustls"]
+# The Camera app's live feed (AVFoundation on macOS, V4L2 on Linux).
+camera = ["dep:nokhwa"]
 
 [dependencies]
 env_logger = "0.11"
@@ -22,7 +24,13 @@ euclid = { version = "0.22", optional = true }
 url = { version = "2.5", optional = true }
 dpi = { version = "0.1", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"], optional = true }
-futures-channel = { version = "0.3", optional = true }
+futures-channel = "0.3"
+# Music playback (mp3, aac/m4a, flac, ogg/vorbis, wav).
+rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
+# Weather: Open-Meteo forecasts over HTTPS.
+ureq = "2.12"
+serde_json = "1"
+nokhwa = { version = "0.10", features = ["input-native"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dependencies.libcosmic]

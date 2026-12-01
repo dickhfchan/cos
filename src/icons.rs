@@ -175,6 +175,11 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Store => r##"<path d="M27 40h46l-4.5 33a4 4 0 0 1-4 3.5h-29a4 4 0 0 1-4-3.5z" fill="#fff"/><path d="M39 46V35a11 11 0 0 1 22 0v11" stroke="#fff" stroke-width="5.5" fill="none" stroke-linecap="round"/><path d="M41 57l7 7 12-13" stroke="#5050e6" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Web(i) => crate::apps::WEB_APPS[i as usize].glyph.into(),
         // The 24px glyphs from the apps, scaled up and filled white.
+        AppKind::Music => r##"<path d="M41 33l31-7v39" stroke="#fff" stroke-width="6" fill="none" stroke-linejoin="round"/><path d="M41 33v38" stroke="#fff" stroke-width="6"/><ellipse cx="33" cy="71" rx="9" ry="7.5" fill="#fff"/><ellipse cx="64" cy="65" rx="9" ry="7.5" fill="#fff"/>"##.into(),
+        AppKind::Weather => r##"<circle cx="42" cy="40" r="13" fill="#ffd60a"/><path d="M34 74a13 13 0 0 1 1-26 17 17 0 0 1 32 4 11 11 0 0 1 1 22z" fill="#fff"/>"##.into(),
+        AppKind::Camera => r##"<path d="M38 33l4-7h16l4 7z" fill="#2c2c2e"/><rect x="18" y="32" width="64" height="42" rx="9" fill="#2c2c2e"/><circle cx="50" cy="53" r="14" fill="#636366" stroke="#d1d1d6" stroke-width="3.5"/><circle cx="50" cy="53" r="6" fill="#1c1c1e"/><circle cx="71" cy="41" r="2.5" fill="#ffd60a"/>"##.into(),
+        AppKind::Notes => r##"<rect x="0" y="0" width="100" height="27" fill="#ffd426"/><path d="M0 27h100" stroke="#e0b400" stroke-width="1.5"/><path d="M14 44h72M14 58h72M14 72h72M14 86h50" stroke="#d6d0bd" stroke-width="2.5"/>"##.into(),
+        AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
         AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
         AppKind::Contacts => r##"<circle cx="50" cy="39" r="14" fill="#fff"/><path d="M24 78c2-15 13-22 26-22s24 7 26 22z" fill="#fff"/>"##.into(),
@@ -197,7 +202,7 @@ fn app_icon_svg(kind: AppKind) -> String {
     let (top, bottom) = kind.colors();
     let hexc = |c: cosmic::iced::Color| hex(c);
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><path d="{sq}" fill="url(#g)"/><path d="{sq}" fill="url(#s)"/>{}</svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><clipPath id="c"><path d="{sq}"/></clipPath><path d="{sq}" fill="url(#g)"/><g clip-path="url(#c)">{}</g><path d="{sq}" fill="url(#s)"/></svg>"##,
         hexc(top),
         hexc(bottom),
         glyph_for(kind),
