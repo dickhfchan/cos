@@ -1,6 +1,7 @@
 //! Editing the home screen, as on iOS: touch and hold an app (or empty
 //! space) and the icons jiggle. Drag an app to move it (the others make
-//! room; hold it at a screen edge to move it to the next page), tap the "−"
+//! room; hold it at a screen edge to move it to the next page), into the
+//! dock (up to four apps) or out of it onto the home screen, tap the "−"
 //! badge to remove an app (it stays in the App Store), and tap Done or
 //! empty space, or swipe up, to finish. The order is saved with the
 //! installed apps.
@@ -76,11 +77,37 @@ impl App {
         if self.page_t.moving() {
             return;
         }
+        let in_dock = self.dock.iter().position(|k| *k == kind);
+        if let Some(to) = crate::view::dock_slot_at(self, pos.x, pos.y) {
+            // Over the dock: reorder it, or move the app in if there's room.
+            match in_dock {
+                Some(from) => {
+                    let to = to.min(self.dock.len() - 1);
+                    if to != from {
+                        let k = self.dock.remove(from);
+                        self.dock.insert(to, k);
+                    }
+                }
+                None if self.dock.len() < crate::store::DOCK_MAX => {
+                    self.installed.retain(|k| *k != kind);
+                    self.dock.insert(to.min(self.dock.len()), kind);
+                }
+                None => {}
+            }
+            return;
+        }
         let Some(to) = crate::view::slot_at(self, pos.x, pos.y) else { return };
+        if in_dock.is_some() {
+            // Out of the dock onto the home screen.
+            self.dock.retain(|k| *k != kind);
+            self.installed.insert(to.min(self.installed.len()), kind);
+            return;
+        }
         let Some(from) = self.installed.iter().position(|k| *k == kind) else { return };
+        let to = to.min(self.installed.len() - 1);
         if to != from {
             let k = self.installed.remove(from);
-            self.installed.insert(to.min(self.installed.len()), k);
+            self.installed.insert(to, k);
         }
     }
 

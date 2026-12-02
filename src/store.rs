@@ -203,48 +203,53 @@ fn save_path() -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&home).join(".config/cos-mobile/apps"))
 }
 
-/// The saved home-screen apps, or the defaults.
-pub fn load_installed() -> Vec<AppKind> {
+/// Most apps the dock holds.
+pub const DOCK_MAX: usize = 4;
+
+/// The saved dock and home-screen apps, or the defaults.
+pub fn load_installed() -> (Vec<AppKind>, Vec<AppKind>) {
     let saved = save_path().and_then(|p| std::fs::read_to_string(p).ok());
-    match saved {
-        Some(s) => {
-            let mut apps: Vec<AppKind> =
-                s.lines().filter_map(|l| AppKind::from_id(l.trim())).filter(|k| !AppKind::DOCK.contains(k)).collect();
-            // New apps (not seen when the list was saved) go on the home
-            // screen once; apps the user removed stay removed.
-            let seen: Option<Vec<String>> =
-                s.lines().find_map(|l| l.strip_prefix("seen:")).map(|v| v.split(',').map(|x| x.trim().to_string()).collect());
-            for k in DEFAULT_HOME {
-                let new = match &seen {
-                    Some(seen) => !seen.contains(&k.id()),
-                    None => ADDED_LATER.contains(&k),
-                };
-                if new && !apps.contains(&k) {
-                    apps.push(k);
-                }
-            }
-            // Apps that can't be removed are always there (also covers apps
-            // that moved out of the dock).
-            for k in AppKind::ALL {
-                if !k.removable() && !AppKind::DOCK.contains(&k) && !apps.contains(&k) {
-                    apps.push(k);
-                }
-            }
-            apps
+    let Some(s) = saved else { return (AppKind::DOCK.to_vec(), DEFAULT_HOME.to_vec()) };
+    // `dock:` lists the dock (lists saved before the dock could change
+    // have none: the default dock).
+    let mut dock: Vec<AppKind> = match s.lines().find_map(|l| l.strip_prefix("dock:")) {
+        Some(v) => v.split(',').filter_map(|x| AppKind::from_id(x.trim())).collect(),
+        None => AppKind::DOCK.to_vec(),
+    };
+    dock.dedup();
+    dock.truncate(DOCK_MAX);
+    let mut apps: Vec<AppKind> = s.lines().filter_map(|l| AppKind::from_id(l.trim())).filter(|k| !dock.contains(k)).collect();
+    // New apps (not seen when the list was saved) go on the home screen
+    // once; apps the user removed stay removed.
+    let seen: Option<Vec<String>> =
+        s.lines().find_map(|l| l.strip_prefix("seen:")).map(|v| v.split(',').map(|x| x.trim().to_string()).collect());
+    for k in DEFAULT_HOME {
+        let new = match &seen {
+            Some(seen) => !seen.contains(&k.id()),
+            None => ADDED_LATER.contains(&k),
+        };
+        if new && !apps.contains(&k) && !dock.contains(&k) {
+            apps.push(k);
         }
-        None => DEFAULT_HOME.to_vec(),
     }
+    // Apps that can't be removed are always somewhere.
+    for k in AppKind::ALL {
+        if !k.removable() && !dock.contains(&k) && !apps.contains(&k) {
+            apps.push(k);
+        }
+    }
+    (dock, apps)
 }
 
 impl App {
     /// Whether `kind` is installed (dock apps always are).
     pub fn is_installed(&self, kind: AppKind) -> bool {
-        AppKind::DOCK.contains(&kind) || self.installed.contains(&kind)
+        self.dock.contains(&kind) || self.installed.contains(&kind)
     }
 
     /// Every installed app: the dock, then the home screen in order.
     pub fn all_apps(&self) -> Vec<AppKind> {
-        AppKind::DOCK.iter().copied().chain(self.installed.iter().copied()).collect()
+        self.dock.iter().copied().chain(self.installed.iter().copied()).collect()
     }
 
     pub(crate) fn save_installed(&self) {
@@ -253,7 +258,8 @@ impl App {
             let _ = std::fs::create_dir_all(dir);
         }
         let ids: Vec<String> = self.installed.iter().map(|k| k.id()).collect();
-        let text = format!("{}\nseen:{}\n", ids.join("\n"), known_ids().join(","));
+        let dock: Vec<String> = self.dock.iter().map(|k| k.id()).collect();
+        let text = format!("{}\ndock:{}\nseen:{}\n", ids.join("\n"), dock.join(","), known_ids().join(","));
         if let Err(e) = std::fs::write(&path, text) {
             eprintln!("couldn't save installed apps to {}: {e}", path.display());
         }
@@ -314,6 +320,7 @@ impl App {
             StoreMsg::Remove(kind) => {
                 if kind.removable() {
                     self.installed.retain(|k| *k != kind);
+                    self.dock.retain(|k| *k != kind);
                     if let Some(i) = self.running.iter().position(|k| *k == kind) {
                         self.close_app(i);
                     }

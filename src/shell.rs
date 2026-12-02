@@ -257,6 +257,8 @@ pub struct App {
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
+    /// The dock (up to four apps), saved with the home screen.
+    pub dock: Vec<AppKind>,
     pub search: crate::search::SearchState,
     /// Editing the home screen (icons jiggle; drag to move, "−" removes).
     pub edit_home: bool,
@@ -1080,7 +1082,8 @@ impl cosmic::Application for App {
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
             reminders: crate::reminders::RemState::new(),
-            installed: crate::store::load_installed(),
+            installed: Vec::new(),
+            dock: Vec::new(),
             search: Default::default(),
             edit_home: false,
             edit_since: Instant::now(),
@@ -1088,6 +1091,7 @@ impl cosmic::Application for App {
             settings: crate::settings::SettingsState::new(),
             last_frame: None,
         };
+        (app.dock, app.installed) = crate::store::load_installed();
         app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
         app.notify("Gestures", "Swipe up from the bottom to go home; pause to see open apps.");
         // COS_LAYOUT=phone|desktop|auto picks the starting layout.

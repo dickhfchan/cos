@@ -285,15 +285,28 @@ fn dragged_icon(app: &App) -> Option<Element<'_, Message>> {
     Some(transform(app_tile(d.kind, s)).size(Length::Fill, Length::Fill).inner(Size::new(s, s)).offset(x, y).overflow().into())
 }
 
-/// The app under `(x, y)` on the home page shown (not the dock), if any.
+/// The app under `(x, y)` on the home page shown or in the dock, if any.
 /// `slack` widens each icon's hit area.
 pub fn icon_at(app: &App, x: f32, y: f32, slack: f32) -> Option<AppKind> {
     let page = app.page_t.v.round() as usize;
     let pages = app_pages(app);
-    let apps = pages.get(page)?;
-    apps.iter().copied().find(|k| {
+    let on_page = pages.get(page).map(|a| a.to_vec()).unwrap_or_default();
+    on_page.into_iter().chain(app.dock.iter().copied()).find(|k| {
         icon_frame(app, *k).is_some_and(|(cx, cy, s)| (x - cx).abs() <= s / 2.0 + slack && (y - cy).abs() <= s / 2.0 + slack)
     })
+}
+
+/// The dock position under `(x, y)` (0..=dock length), if it's over the dock.
+pub fn dock_slot_at(app: &App, x: f32, y: f32) -> Option<usize> {
+    let g = geo(app);
+    let h = app.size.height;
+    let top = h - DOCK_BOTTOM - DOCK_H;
+    if y < top - 10.0 {
+        return None;
+    }
+    let first = 12.0 + 15.0 - g.dock_sp / 2.0;
+    let slot = ((x - first) / (ICON + g.dock_sp)).floor().max(0.0) as usize;
+    Some(slot.min(app.dock.len()))
 }
 
 /// Where in the installed apps the slot under `(x, y)` is, on the page
@@ -301,7 +314,7 @@ pub fn icon_at(app: &App, x: f32, y: f32, slack: f32) -> Option<AppKind> {
 pub fn slot_at(app: &App, x: f32, y: f32) -> Option<usize> {
     let g = geo(app);
     let page = app.page_t.v.round() as usize;
-    if page >= app_pages(app).len() || app.installed.is_empty() {
+    if page >= app_pages(app).len() {
         return None;
     }
     let top = if page == 0 { STATUS_H + 10.0 + g.ws + 22.0 + 20.0 } else { STATUS_H + 10.0 };
@@ -312,7 +325,7 @@ pub fn slot_at(app: &App, x: f32, y: f32) -> Option<usize> {
     let col = ((x - SIDE + g.sp / 2.0) / (ICON + g.sp)).floor().clamp(0.0, 3.0) as usize;
     let row = (((y - top) / (APP_ROW_H + APP_ROW_SP)).floor().max(0.0) as usize).min(rows - 1);
     let start = if page == 0 { 0 } else { HOME_ROWS * 4 + (page - 1) * PAGE_ROWS * 4 };
-    Some((start + row * 4 + col).min(app.installed.len() - 1))
+    Some(start + row * 4 + col)
 }
 
 /// While editing: Wallpaper on the left, Done on the right, in place of the
@@ -403,7 +416,7 @@ fn geo(app: &App) -> Geo {
 pub fn icon_frame(app: &App, kind: AppKind) -> Option<(f32, f32, f32)> {
     let g = geo(app);
     let (w, h) = (app.size.width, app.size.height);
-    if let Some(i) = AppKind::DOCK.iter().position(|k| *k == kind) {
+    if let Some(i) = app.dock.iter().position(|k| *k == kind) {
         let x = 12.0 + 15.0 + ICON / 2.0 + i as f32 * (ICON + g.dock_sp);
         let y = h - DOCK_BOTTOM - DOCK_H / 2.0;
         return Some((x, y, ICON));
@@ -669,9 +682,9 @@ fn page_pill(app: &App) -> Element<'_, Message> {
 fn dock(app: &App) -> Element<'_, Message> {
     let g = geo(app);
     let cell = ICON + g.dock_sp;
-    let r = AppKind::DOCK
-        .iter()
-        .fold(row![], |r, k| r.push(container(home_icon(app, *k, false, false)).center_x(Length::Fixed(cell))));
+    let r = app.dock.iter().fold(row![], |r, k| r.push(container(home_icon(app, *k, false, true)).center_x(Length::Fixed(cell))));
+    // Keep the dock's height when it's empty.
+    let r = r.height(Length::Fixed(ICON));
     container(
         container(r)
             .padding([0.0, 15.0 - g.dock_sp / 2.0])

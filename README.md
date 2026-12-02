@@ -131,10 +131,11 @@ page of icons before the App Library.
 
 Touch and hold an app (or empty space) and the icons jiggle, as on iOS.
 Drag an app to move it; the others make room, and holding it at a screen
-edge moves to the next page. Tap an app's "−" to remove it (reinstall it
+edge moves to the next page; drag apps into the dock (up to four) or out
+of it onto the home screen. Tap an app's "−" to remove it (reinstall it
 from the App Store), Wallpaper (top left) to change the wallpaper, and
-Done, empty space or a swipe up to finish. The order is saved with the
-installed apps. The dock stays as it is.
+Done, empty space or a swipe up to finish. The order and the dock are
+saved with the installed apps.
 
 ## Stocks
 
