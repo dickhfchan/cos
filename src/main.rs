@@ -21,6 +21,7 @@ mod notify;
 mod reminders;
 mod search;
 mod settings;
+mod stocks;
 mod touch;
 mod view;
 mod widgets;

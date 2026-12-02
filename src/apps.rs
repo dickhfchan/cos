@@ -33,6 +33,7 @@ pub enum AppKind {
     Messages,
     Music,
     Weather,
+    Stocks,
     Camera,
     Notes,
     Reminders,
@@ -142,9 +143,10 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 18] = [
+    pub const ALL: [AppKind; 19] = [
         AppKind::Music,
         AppKind::Weather,
+        AppKind::Stocks,
         AppKind::Camera,
         AppKind::Notes,
         AppKind::Reminders,
@@ -181,6 +183,7 @@ impl AppKind {
             AppKind::Messages => "Messages",
             AppKind::Music => "Music",
             AppKind::Weather => "Weather",
+            AppKind::Stocks => "Stocks",
             AppKind::Camera => "Camera",
             AppKind::Notes => "Notes",
             AppKind::Reminders => "Reminders",
@@ -200,6 +203,7 @@ impl AppKind {
                 | AppKind::Calendar
                 | AppKind::Music
                 | AppKind::Weather
+                | AppKind::Stocks
                 | AppKind::Camera
                 | AppKind::Notes
                 | AppKind::Reminders
@@ -240,6 +244,7 @@ impl AppKind {
             AppKind::Calendar => (hex(0xffffff), hex(0xececf0)),
             AppKind::Music => (hex(0xff6b81), hex(0xfa233b)),
             AppKind::Weather => (hex(0x5ac8fa), hex(0x1a6fe0)),
+            AppKind::Stocks => (hex(0x2c2c2e), hex(0x000000)),
             AppKind::Camera => (hex(0xdcdce1), hex(0x9a9aa0)),
             AppKind::Notes => (hex(0xfffdf5), hex(0xf2eee0)),
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
@@ -612,6 +617,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Messages
         | AppKind::Music
         | AppKind::Weather
+        | AppKind::Stocks
         | AppKind::Camera
         | AppKind::Notes
         | AppKind::Reminders
@@ -737,6 +743,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Messages => crate::pim_view::messages(app),
         AppKind::Music => crate::music::view(app),
         AppKind::Weather => crate::weather::view(app),
+        AppKind::Stocks => crate::stocks::view(app),
         AppKind::Camera => crate::camera::view(app),
         AppKind::Notes => crate::notes::view(app),
         AppKind::Reminders => crate::reminders::view(app),

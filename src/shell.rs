@@ -142,6 +142,7 @@ pub enum Message {
     Pim(crate::pim::PimMsg),
     Music(crate::music::MusicMsg),
     Weather(crate::weather::WeatherMsg),
+    Stocks(crate::stocks::StocksMsg),
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
     Reminders(crate::reminders::RemMsg),
@@ -247,6 +248,7 @@ pub struct App {
     pub pim: crate::pim::Pim,
     pub music: crate::music::MusicState,
     pub weather: crate::weather::WeatherState,
+    pub stocks: crate::stocks::StocksState,
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
     pub reminders: crate::reminders::RemState,
@@ -406,6 +408,14 @@ impl App {
                 self.sw_scroll.set(2.0);
             }
             "sheet" => self.sheet = true,
+            s if s.starts_with("stocks:") => {
+                let mut it = s[7..].split(':');
+                let sym = it.next().unwrap_or("").to_uppercase();
+                self.launch(AppKind::Stocks);
+                self.app_t.set(1.0);
+                self.stocks.open = Some(sym);
+                self.stocks.range = it.next().and_then(|r| r.parse().ok()).unwrap_or(0).min(5);
+            }
             s if s.starts_with("settings:") => {
                 let name = &s[9..];
                 self.launch(AppKind::Settings);
@@ -638,6 +648,9 @@ impl App {
             return;
         }
         if self.current_app() == Some(AppKind::Notes) && self.notes_back() {
+            return;
+        }
+        if self.current_app() == Some(AppKind::Stocks) && self.stocks_back() {
             return;
         }
         if self.current_app() == Some(AppKind::Weather) && self.weather.list {
@@ -1023,6 +1036,7 @@ impl cosmic::Application for App {
             pim: crate::pim::Pim::new(),
             music: crate::music::MusicState::new(),
             weather: crate::weather::WeatherState::new(),
+            stocks: crate::stocks::StocksState::new(),
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
             reminders: crate::reminders::RemState::new(),
@@ -1174,7 +1188,9 @@ impl App {
                 self.camera_frame();
                 // Weather refreshes stale forecasts while it's open.
                 let weather = if self.current_app() == Some(AppKind::Weather) { self.weather_refresh(false) } else { Task::none() };
-                return Task::batch([layout, poll, self.browser_ensure(), shot, weather]);
+                // Stocks refreshes quotes older than a minute while it shows.
+                let stocks = if self.app_shown() && self.current_app() == Some(AppKind::Stocks) { self.stocks_refresh() } else { Task::none() };
+                return Task::batch([layout, poll, self.browser_ensure(), shot, weather, stocks]);
             }
             Message::Monitor(m) => return self.on_monitor(m),
             Message::SetLayout(p) => return self.set_layout(p),
@@ -1220,6 +1236,7 @@ impl App {
             Message::Pim(m) => return self.pim_update(m),
             Message::Music(m) => self.music_update(m),
             Message::Weather(m) => return self.weather_update(m),
+            Message::Stocks(m) => return self.stocks_update(m),
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
             Message::Reminders(m) => return self.reminders_update(m),

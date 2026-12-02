@@ -23,12 +23,13 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 14] = [
+pub const DEFAULT_HOME: [AppKind; 15] = [
     AppKind::Calendar,
     AppKind::Photos,
     AppKind::Camera,
     AppKind::Clock,
     AppKind::Weather,
+    AppKind::Stocks,
     AppKind::Notes,
     AppKind::Reminders,
     AppKind::Music,
@@ -42,7 +43,7 @@ pub const DEFAULT_HOME: [AppKind; 14] = [
 
 /// Apps added after the first saved app lists existed: a list saved
 /// without a `seen:` line hasn't seen these, so they're added to it.
-const ADDED_LATER: [AppKind; 5] = [AppKind::Music, AppKind::Weather, AppKind::Camera, AppKind::Notes, AppKind::Reminders];
+const ADDED_LATER: [AppKind; 6] = [AppKind::Music, AppKind::Weather, AppKind::Camera, AppKind::Notes, AppKind::Reminders, AppKind::Stocks];
 
 /// Every app id the store knows about (saved as `seen:` so apps added in
 /// later versions can be put on the home screen once).
@@ -139,6 +140,11 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Weather",
             "Current conditions, the next 24 hours and 10 days for the cities you choose, from Open-Meteo. It never uses your location.",
         ),
+        AppKind::Stocks => (
+            "Markets at a glance",
+            "Finance",
+            "A watchlist of live quotes with sparklines, charts from one day to five years and the day's figures. Search to add any symbol. Quotes from Yahoo Finance; may be delayed.",
+        ),
         AppKind::Camera => (
             "Take photos",
             "Photo & Video",
@@ -175,6 +181,7 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Calendar,
             AppKind::Music,
             AppKind::Weather,
+            AppKind::Stocks,
             AppKind::Camera,
             AppKind::Notes,
             AppKind::Reminders,

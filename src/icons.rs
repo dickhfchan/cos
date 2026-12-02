@@ -193,6 +193,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Music => MUSIC_ART.into(),
         AppKind::Weather => r##"<circle cx="42" cy="40" r="13" fill="#ffd60a"/><path d="M34 74a13 13 0 0 1 1-26 17 17 0 0 1 32 4 11 11 0 0 1 1 22z" fill="#fff"/>"##.into(),
         AppKind::Camera => CAMERA_ART.into(),
+        AppKind::Stocks => STOCKS_ART.into(),
         AppKind::Notes => r##"<rect x="0" y="0" width="100" height="27" fill="#ffd426"/><path d="M0 27h100" stroke="#e0b400" stroke-width="1.5"/><path d="M14 44h72M14 58h72M14 72h72M14 86h50" stroke="#d6d0bd" stroke-width="2.5"/>"##.into(),
         AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
         AppKind::Phone => PHONE_ART.into(),
@@ -256,6 +257,17 @@ const PHONE_ART: &str = concat!(
     shadow_filter!("hp", "1.8", "1.6", ".22"),
     r##"</defs><g transform="translate(50 50) scale(1.06) translate(-47 -51)" filter="url(#hp)" fill="url(#hw)">"##,
     r##"<path d="M24.5 23.5c2.6-2.6 6.8-2.5 9.3.2l7.6 8.4c2.2 2.4 2.1 6.1-.2 8.4l-4.4 4.4c3.6 7.4 9.8 13.6 17.2 17.2l4.4-4.4c2.3-2.3 6-2.4 8.4-.2l8.4 7.6c2.7 2.5 2.8 6.7.2 9.3l-4.6 4.6c-3.6 3.6-9.1 4.6-13.7 2.5C40.6 74.7 25.3 59.4 18.5 43.1c-2.1-4.6-1.1-10.1 2.5-13.7z"/></g>"##,
+);
+
+/// Stocks: a rising green line with a soft glow and area fill over faint
+/// grid lines, on black.
+const STOCKS_ART: &str = concat!(
+    r##"<defs><linearGradient id="ka" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30d158" stop-opacity=".45"/><stop offset="1" stop-color="#30d158" stop-opacity="0"/></linearGradient></defs>"##,
+    r##"<g stroke="#fff" stroke-opacity=".12" stroke-width="1"><path d="M14 30h72M14 50h72M14 70h72"/></g>"##,
+    r##"<path d="M14 72L27 64 37 68 49 50 60 56 72 36 86 28V84H14z" fill="url(#ka)"/>"##,
+    r##"<path d="M14 72L27 64 37 68 49 50 60 56 72 36 86 28" fill="none" stroke="#30d158" stroke-width="9" stroke-opacity=".18" stroke-linejoin="round" stroke-linecap="round"/>"##,
+    r##"<path d="M14 72L27 64 37 68 49 50 60 56 72 36 86 28" fill="none" stroke="#3ce06a" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round"/>"##,
+    r##"<circle cx="86" cy="28" r="4.5" fill="#fff"/>"##,
 );
 
 /// Photos: two tilted prints on a sunset background; the front one is a

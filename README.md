@@ -127,6 +127,17 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
+## Stocks
+
+A watchlist of live quotes from Yahoo Finance's public chart endpoint (no
+account or key; quotes may be delayed): each row has a 1-day sparkline,
+the price and a green/red change pill (tap it to switch between % and
+price change). A stock's page charts 1D–5Y with its change over the period,
+and shows open, high, low, previous close, 52-week range and volume.
+Search by name or symbol to add stocks; the watchlist is saved in
+`~/.config/cos-mobile/stocks.tsv`. Quotes refresh every minute while the
+app is open.
+
 ## Notifications and badges
 
 Notifications belong to an app and show their age ("now", "5m ago"). A
@@ -226,6 +237,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
+| `src/stocks.rs` | Stocks: watchlist, quotes and charts from Yahoo Finance, symbol search |
 | `src/notify.rs` | Notifications (app, time, banner, tap to open), event and reminder alerts, icon badges |
 | `src/settings.rs` | Settings: root list, subpages, settings search, battery and storage readouts |
 | `src/search.rs` | Home screen Search: matching apps, contacts, notes, reminders and a web search |
@@ -237,7 +249,7 @@ natively with per-finger ids.
 
 Debug and launch options (environment variables):
 
-- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|search[:<query>]|settings:<page>|app:<name>`
+- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|search[:<query>]|settings:<page>|stocks:<SYMBOL>[:<range 0-5>]|app:<name>`
   opens a screen directly (e.g. `app:store`).
 - `COS_URL=servo.org` loads a page in the Browser at startup; separate
   several with `|` to open them as tabs. `COS_TABS=1` starts in the tab

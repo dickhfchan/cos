@@ -611,7 +611,7 @@ fn home_layer(app: &App) -> Element<'_, Message> {
 // Apps
 
 fn dark_app(kind: AppKind) -> bool {
-    matches!(kind, AppKind::Calculator | AppKind::Clock | AppKind::Photos | AppKind::Terminal | AppKind::Camera | AppKind::Weather)
+    matches!(kind, AppKind::Calculator | AppKind::Clock | AppKind::Photos | AppKind::Terminal | AppKind::Camera | AppKind::Weather | AppKind::Stocks)
 }
 
 /// A full-screen app with status bar and home indicator. `radius` is the
