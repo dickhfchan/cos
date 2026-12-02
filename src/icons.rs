@@ -483,7 +483,17 @@ pub fn app_icon<'a, M: 'a>(kind: AppKind, size: f32) -> Element<'a, M> {
 }
 
 // iOS-style status bar glyphs (filled).
-pub const IOS_SIGNAL: &str = r#"<rect x="2" y="15" width="3.6" height="5" rx="1.2" fill="COLOR" stroke="none"/><rect x="7.2" y="12" width="3.6" height="8" rx="1.2" fill="COLOR" stroke="none"/><rect x="12.4" y="8.5" width="3.6" height="11.5" rx="1.2" fill="COLOR" stroke="none"/><rect x="17.6" y="5" width="3.6" height="15" rx="1.2" fill="COLOR" stroke="none"/>"#;
+/// Signal bars, 0–4 lit (the rest dimmed).
+pub fn ios_signal(lit: u8) -> String {
+    [(2.0, 15.0, 5.0), (7.2, 12.0, 8.0), (12.4, 8.5, 11.5), (17.6, 5.0, 15.0)]
+        .iter()
+        .enumerate()
+        .map(|(i, (x, y, h))| {
+            let o = if (i as u8) < lit { 1.0 } else { 0.3 };
+            format!(r#"<rect x="{x}" y="{y}" width="3.6" height="{h}" rx="1.2" fill="COLOR" opacity="{o}" stroke="none"/>"#)
+        })
+        .collect()
+}
 pub const IOS_WIFI: &str = r#"<path d="M12 19.5l3.2-3.9a5 5 0 0 0-6.4 0z" fill="COLOR" stroke="none"/><path d="M5.8 12.1a9.6 9.6 0 0 1 12.4 0" stroke-width="2.6"/><path d="M2.6 8.4a14.4 14.4 0 0 1 18.8 0" stroke-width="2.6"/>"#;
 
 pub fn ios_battery(level: f32) -> String {

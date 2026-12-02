@@ -1,8 +1,8 @@
 //! Personal data for the Phone, Contacts, Messages and Calendar apps:
 //! contacts, call history, message threads and events, plus the apps' UI
 //! state and messages. Everything is stored on the device in
-//! `~/.config/cos-mobile/*.tsv`; there's no cellular modem or messaging
-//! service, so calls are simulated and messages aren't sent anywhere.
+//! `~/.config/cos-mobile/*.tsv`. Calls and texts go through the modem
+//! (see `modem.rs`: ModemManager on a phone, simulated elsewhere).
 
 use std::time::Instant;
 
@@ -347,9 +347,21 @@ pub struct BookUi {
 
 pub struct ActiveCall {
     pub number: String,
+    /// The modem's handle, once it has one.
+    pub id: Option<String>,
+    pub incoming: bool,
+    pub state: crate::modem::CallState,
     pub started: Instant,
+    /// When it was answered.
+    pub connected: Option<Instant>,
     pub muted: bool,
     pub speaker: bool,
+}
+
+impl ActiveCall {
+    pub fn new(number: String, id: Option<String>, incoming: bool, state: crate::modem::CallState) -> Self {
+        Self { number, id, incoming, state, started: Instant::now(), connected: None, muted: false, speaker: false }
+    }
 }
 
 #[derive(Default)]
@@ -387,6 +399,7 @@ pub enum PimMsg {
     KeyBack,
     Call(String),
     EndCall,
+    Answer,
     Mute,
     Speaker,
     // Contacts (in the Contacts app or Phone's tab)
@@ -452,33 +465,28 @@ impl App {
                 } else {
                     number
                 };
-                pim.call = Some(ActiveCall { number, started: Instant::now(), muted: false, speaker: false });
+                if pim.call.is_some() {
+                    return cosmic::app::Task::none();
+                }
+                crate::modem::send(crate::modem::Cmd::Dial(number.clone()));
+                pim.call = Some(ActiveCall::new(number, None, false, crate::modem::CallState::Dialing));
                 pim.dialed.clear();
                 if self.current_app() != Some(AppKind::Phone) {
                     self.launch(AppKind::Phone);
                 }
             }
-            PimMsg::EndCall => {
-                if let Some(call) = pim.call.take() {
-                    pim.data.calls.push(Call {
-                        number: call.number,
-                        at: Local::now().timestamp() - call.started.elapsed().as_secs() as i64,
-                        outgoing: true,
-                        missed: false,
-                        secs: call.started.elapsed().as_secs() as u32,
-                    });
-                    pim.data.save_calls();
-                    pim.phone_tab = PhoneTab::Recents;
-                }
-            }
+            PimMsg::EndCall => self.end_call(),
+            PimMsg::Answer => self.answer_call(),
             PimMsg::Mute => {
                 if let Some(c) = &mut pim.call {
                     c.muted = !c.muted;
+                    crate::modem::send(crate::modem::Cmd::Mute(c.muted));
                 }
             }
             PimMsg::Speaker => {
                 if let Some(c) = &mut pim.call {
                     c.speaker = !c.speaker;
+                    crate::modem::send(crate::modem::Cmd::Speaker(c.speaker));
                 }
             }
             PimMsg::Search(book, s) => pim.book_mut(book).search = s,
@@ -547,6 +555,7 @@ impl App {
             PimMsg::Send => {
                 let body = pim.draft.trim().to_string();
                 if let (Some(number), false) = (pim.thread.clone(), body.is_empty()) {
+                    crate::modem::send(crate::modem::Cmd::Sms(number.clone(), body.clone()));
                     pim.data.texts.push(Text { number, at: Local::now().timestamp(), from_me: true, body });
                     pim.data.save_texts();
                     pim.draft.clear();

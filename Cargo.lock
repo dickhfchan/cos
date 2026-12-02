@@ -1689,6 +1689,7 @@ dependencies = [
  "servo",
  "ureq",
  "url",
+ "zbus 5.19.0",
 ]
 
 [[package]]

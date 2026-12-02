@@ -84,14 +84,17 @@ Phone and Messages sit in the dock, as on iOS; Contacts and Calendar are on
 the home screen.
 
 - **Phone:** Favourites, Recents, Contacts and Keypad tabs. The keypad
-  shows the matching contact as you dial. There's no cellular modem, so a
-  call is a simulated call screen (mute / keypad / speaker / end) that's
-  logged in Recents.
+  shows the matching contact as you dial. Calls go through the modem (see
+  below): the call screen shows calling… then the call's duration, with
+  mute / keypad / speaker / end. Incoming calls ring over everything,
+  including the lock screen, with Decline and Accept. Unanswered calls are
+  logged as missed and posted as a notification.
 - **Contacts:** an A–Z list with search, contact cards with message, call
   and favourite buttons, and adding and deleting contacts.
 - **Messages:** conversations with bubbles and timestamps, and composing to
-  a contact or number. Messages are kept on the device; there's no service
-  to send them through, so nothing arrives.
+  a contact or number. Texts are sent and received as SMS through the
+  modem. Incoming texts are posted as notifications and counted on the
+  icon's badge.
 - **Calendar:** a month grid with dots on days with events, an agenda for
   the selected day, adding events (type a time like `14:30` or `2pm`, or
   leave it empty for all-day) and deleting them. The home-screen Calendar
@@ -99,6 +102,22 @@ the home screen.
 - Data is saved in `~/.config/cos-mobile/` (`contacts.tsv`, `calls.tsv`,
   `messages.tsv`, `events.tsv`). On first run they start with a few
   fictional examples (555-01xx numbers).
+
+### The modem
+
+`src/modem.rs` drives the cellular modem. It shows the signal bars, and
+the network type (4G/5G) when Wi-Fi is off. It also places and answers
+calls, sends and receives SMS, and powers the radio down in Airplane mode.
+
+- **On Linux:** it uses ModemManager over D-Bus, and callaudiod for the
+  earpiece, speaker and mute.
+- **Elsewhere:** on macOS, or with no modem, a simulated modem stands in.
+  Outgoing calls connect after two seconds, and
+  `COS_SIM_INCOMING=<number>` rings once shortly after start.
+  `COS_MODEM=sim` forces it.
+
+See [docs/postmarketos.md](docs/postmarketos.md) for running cos on a
+OnePlus 6/6T with postmarketOS.
 
 ## Music, Weather, Camera, Notes and Reminders
 
@@ -241,6 +260,7 @@ natively with per-finger ids.
 | `src/browser.rs` | Servo engine bridge: offscreen rendering and readback, touch/wheel/keyboard → Servo input, navigation, address-bar parsing |
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
 | `src/pim.rs` | Contacts, calls, messages and events: storage, state and updates |
+| `src/modem.rs` | The cellular modem: ModemManager/callaudiod over D-Bus on Linux, a simulated modem elsewhere; status, calls, SMS |
 | `src/pim_view.rs` | The Phone, Contacts, Messages and Calendar screens |
 | `src/music.rs` | Music: library scan, synthesized tracks, rodio playback, views |
 | `src/weather.rs` | Weather: Open-Meteo forecasts and city search, views |

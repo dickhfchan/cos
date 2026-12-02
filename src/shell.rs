@@ -78,6 +78,8 @@ impl Anim {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// A ringing call, or a call while locked, covers everything.
+    Call,
     Lock,
     Sheet,
     Search,
@@ -164,6 +166,7 @@ pub enum Message {
     EditDone,
     RemoveApp(AppKind),
     OpenNote(u64),
+    Modem(crate::modem::Event),
     DismissSheet,
     NextWallpaper,
     // Built-in apps
@@ -227,6 +230,8 @@ pub struct App {
     pub wifi: bool,
     pub bluetooth: bool,
     pub airplane: bool,
+    /// Carrier, signal and network type (see `modem.rs`).
+    pub modem: crate::modem::Status,
     pub dnd: bool,
     pub brightness: f32,
     pub volume: f32,
@@ -271,8 +276,16 @@ pub struct App {
 
 
 impl App {
+    /// The call screen shows over everything (even the lock screen) while
+    /// a call rings, and during a call while locked.
+    pub fn call_overlay(&self) -> bool {
+        self.pim.call.as_ref().is_some_and(|c| c.state == crate::modem::CallState::Ringing || self.locked)
+    }
+
     pub fn mode(&self) -> Mode {
-        if self.locked {
+        if self.call_overlay() {
+            Mode::Call
+        } else if self.locked {
             Mode::Lock
         } else if self.sheet {
             Mode::Sheet
@@ -479,7 +492,7 @@ impl App {
         }
         match self.mode() {
             Mode::Lock => Accept { pan1: true, edges: true, ..none },
-            Mode::Sheet => none,
+            Mode::Sheet | Mode::Call => none,
             // Search: its list scrolls; the edges still work (swipe up closes).
             Mode::Search => Accept { edges: true, ..none },
             Mode::Panel => Accept {
@@ -1058,6 +1071,7 @@ impl cosmic::Application for App {
             wifi: true,
             bluetooth: true,
             airplane: false,
+            modem: Default::default(),
             dnd: false,
             brightness: 1.0,
             volume: 0.6,
@@ -1136,6 +1150,7 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
         ];
         subs.push(self.browser_subscription());
+        subs.push(crate::modem::subscription().map(Message::Modem));
         if self.animating()
             || self.apps.stopwatch_running()
             || self.browser_animating()
@@ -1309,6 +1324,7 @@ impl App {
                 Qs::Bluetooth => self.bluetooth = !self.bluetooth,
                 Qs::Airplane => {
                     self.airplane = !self.airplane;
+                    crate::modem::send(crate::modem::Cmd::Airplane(self.airplane));
                     if self.airplane {
                         self.wifi = false;
                         self.bluetooth = false;
@@ -1341,6 +1357,7 @@ impl App {
                 self.alerts.banner = None;
             }
             Message::OpenNote(id) => return self.open_note(id),
+            Message::Modem(ev) => self.modem_event(ev),
             Message::DismissSheet => self.sheet = false,
             Message::NextWallpaper => {
                 self.wallpaper = (self.wallpaper + 1) % crate::view::WALLPAPERS.len();

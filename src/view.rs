@@ -147,6 +147,9 @@ pub fn root(app: &App) -> Element<'_, Message> {
     if app.lock_t.v > 0.001 {
         layers.push(lock_layer(app));
     }
+    if app.call_overlay() {
+        layers.push(crate::pim_view::call_screen(app));
+    }
     if app.brightness < 0.999 {
         layers.push(
             container(widget::space::horizontal())
@@ -188,7 +191,12 @@ fn status_bar_with<'a>(app: &'a App, color: Color, left: Element<'a, Message>) -
     if app.airplane {
         right = right.push(icons::icon(icons::AIRPLANE, color, 16.0));
     } else {
-        right = right.push(widget::svg(icons::handle(icons::IOS_SIGNAL, color, 0.0)).width(19).height(19));
+        let bars = if app.modem.present { app.modem.bars } else { 0 };
+        right = right.push(widget::svg(icons::handle(&icons::ios_signal(bars), color, 0.0)).width(19).height(19));
+        // Like iOS: the network type shows when not on Wi-Fi.
+        if !app.wifi && app.modem.present && !app.modem.tech.is_empty() {
+            right = right.push(t(app.modem.tech.clone(), 14.0, Weight::Semibold, color));
+        }
     }
     if app.wifi {
         right = right.push(widget::svg(icons::handle(icons::IOS_WIFI, color, 2.4)).width(18).height(18));

@@ -313,11 +313,22 @@ fn keypad<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
     .into()
 }
 
-fn call_screen(app: &App) -> Element<'_, Message> {
+pub fn call_screen(app: &App) -> Element<'_, Message> {
+    use crate::modem::CallState;
     let Some(call) = &app.pim.call else { return widget::space::horizontal().into() };
-    let secs = call.started.elapsed().as_secs();
-    // There's no modem: say so rather than pretend the call connected.
-    let status = format!("calling… {}:{:02} · simulated", secs / 60, secs % 60);
+    let mut status = match (call.state, call.connected) {
+        (CallState::Ringing, _) => "incoming call".to_string(),
+        (CallState::Held, _) => "on hold".to_string(),
+        (_, Some(at)) => {
+            let secs = at.elapsed().as_secs();
+            format!("{}:{:02}", secs / 60, secs % 60)
+        }
+        _ => "calling…".to_string(),
+    };
+    if app.modem.simulated {
+        status.push_str(" · simulated");
+    }
+    let ringing = call.state == CallState::Ringing;
     let white = Color::WHITE;
     let dim = Color::from_rgba(1.0, 1.0, 1.0, 0.7);
     let toggle = |glyph: &'static str, label: &'static str, on: bool, msg: Message| -> Element<'_, Message> {
@@ -338,20 +349,45 @@ fn call_screen(app: &App) -> Element<'_, Message> {
         m(PimMsg::EndCall),
     )
     .padding(0);
+    // Ringing: Decline and Accept, as on iOS.
+    let controls: Element<'_, Message> = if ringing {
+        let round = |bg: u32, pressed: u32, label: &'static str, msg: PimMsg| -> Element<'_, Message> {
+            let glyph = icons::icon(HANDSET, white, 34.0);
+            column![
+                ios::flat(container(glyph).center(Length::Fixed(74.0)), ios::hex(bg), ios::hex(pressed), 37.0, m(msg)).padding(0),
+                t(label, 14.0, Weight::Medium, white),
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center)
+            .into()
+        };
+        row![
+            round(0xff3b30, 0xc0281f, "Decline", PimMsg::EndCall),
+            widget::space::horizontal().width(Length::Fixed(110.0)),
+            round(0x34c759, 0x248a3d, "Accept", PimMsg::Answer),
+        ]
+        .into()
+    } else {
+        column![
+            row![
+                toggle(MIC_OFF, "mute", call.muted, m(PimMsg::Mute)),
+                toggle(KEYPAD, "keypad", false, m(PimMsg::PhoneTab(PhoneTab::Keypad))),
+                toggle(icons::VOLUME, "speaker", call.speaker, m(PimMsg::Speaker)),
+            ]
+            .spacing(28),
+            widget::space::vertical().height(Length::Fixed(40.0)),
+            end,
+        ]
+        .align_x(Alignment::Center)
+        .into()
+    };
     let body = column![
         widget::space::vertical().height(Length::Fixed(60.0)),
         avatar(initials_for(app, &call.number), 96.0),
         t(app.pim.data.display(&call.number), 32.0, Weight::Normal, white),
         t(status, 16.0, Weight::Normal, dim),
         widget::space::vertical(),
-        row![
-            toggle(MIC_OFF, "mute", call.muted, m(PimMsg::Mute)),
-            toggle(KEYPAD, "keypad", false, m(PimMsg::PhoneTab(PhoneTab::Keypad))),
-            toggle(icons::VOLUME, "speaker", call.speaker, m(PimMsg::Speaker)),
-        ]
-        .spacing(28),
-        widget::space::vertical().height(Length::Fixed(40.0)),
-        end,
+        controls,
         widget::space::vertical().height(Length::Fixed(50.0)),
     ]
     .spacing(10)

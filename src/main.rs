@@ -18,6 +18,7 @@ mod music;
 mod weather;
 mod camera;
 mod notes;
+mod modem;
 mod notify;
 mod reminders;
 mod search;
