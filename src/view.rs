@@ -249,7 +249,7 @@ fn with_badge<'a>(tile: Element<'a, Message>, size: f32, count: u32) -> Element<
         .center_x(Length::Fixed(w))
         .center_y(Length::Fixed(h))
         .class(fill(hex(0xff3b30), h / 2.0));
-    let (over_x, over_y) = (w * 0.4, h * 0.4);
+    let (over_x, over_y) = (w * 0.7, h * 0.4);
     let inner = Size::new(size + over_x, size + over_y);
     let layers = stack![
         container(tile).padding([over_y, 0.0, 0.0, 0.0]),
