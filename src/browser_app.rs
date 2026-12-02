@@ -384,6 +384,18 @@ impl App {
         self.browser.pending_url = Some(url.to_string());
     }
 
+    /// Searches the web in a new tab (from home screen Search).
+    pub fn browser_search(&mut self, query: &str) {
+        self.browser.tabs_open = false;
+        self.browser.editing = false;
+        #[cfg(feature = "browser")]
+        if let Some(b) = &mut self.browser.engine {
+            b.new_tab(Some(query));
+            return;
+        }
+        self.browser.pending_url = Some(query.to_string());
+    }
+
     fn browser_open(&mut self, input: String) -> Task<Message> {
         if input.trim().is_empty() {
             return Task::none();

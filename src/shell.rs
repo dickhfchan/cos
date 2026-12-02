@@ -80,6 +80,7 @@ impl Anim {
 pub enum Mode {
     Lock,
     Sheet,
+    Search,
     Panel,
     Switcher,
     App,
@@ -144,6 +145,7 @@ pub enum Message {
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
     Reminders(crate::reminders::RemMsg),
+    Search(crate::search::SearchMsg),
     /// Debug: a rendered screenshot of the window (COS_SHOT).
     Shot(cosmic::iced::window::Screenshot),
     // iOS extras
@@ -249,6 +251,7 @@ pub struct App {
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
+    pub search: crate::search::SearchState,
 
     last_frame: Option<Instant>,
 }
@@ -260,6 +263,8 @@ impl App {
             Mode::Lock
         } else if self.sheet {
             Mode::Sheet
+        } else if self.search.open && self.panel_t.target < 0.5 && !self.panel_dragging {
+            Mode::Search
         } else if self.panel_t.target > 0.5 || self.panel_dragging {
             Mode::Panel
         } else if self.switcher_t.target > 0.5 {
@@ -398,6 +403,9 @@ impl App {
                 self.sw_scroll.set(2.0);
             }
             "sheet" => self.sheet = true,
+            s if s.starts_with("search") => {
+                self.search = crate::search::SearchState { open: true, query: s.strip_prefix("search:").unwrap_or("").to_string() };
+            }
             s if s.starts_with("app:") => {
                 let name = s[4..].to_lowercase();
                 if let Some(k) = self.all_apps().into_iter().find(|k| k.name().to_lowercase().replace(' ', "") == name) {
@@ -433,6 +441,8 @@ impl App {
         match self.mode() {
             Mode::Lock => Accept { pan1: true, edges: true, ..none },
             Mode::Sheet => none,
+            // Search: its list scrolls; the edges still work (swipe up closes).
+            Mode::Search => Accept { edges: true, ..none },
             Mode::Panel => Accept {
                 edges: true,
                 pan1: true,
@@ -542,6 +552,18 @@ impl App {
         self.swipe3 = 0.0;
     }
 
+    /// Opens an app from a launcher (home, dock, App Library, Search).
+    pub fn update_launch(&mut self, k: AppKind) -> Task<Message> {
+        self.launch(k);
+        self.launcher = false;
+        self.qs_open = false;
+        self.search.open = false;
+        if k == AppKind::Browser {
+            return self.browser_ensure();
+        }
+        Task::none()
+    }
+
     pub fn go_home(&mut self) {
         self.app_t.to(0.0);
         self.switcher_t.to(0.0);
@@ -580,6 +602,10 @@ impl App {
     }
 
     fn back(&mut self) {
+        if self.search.open && self.current_app().is_none() {
+            self.search.open = false;
+            return;
+        }
         if self.current_app() == Some(AppKind::Browser) && self.browser_back() {
             return;
         }
@@ -706,6 +732,7 @@ impl App {
             (Mode::Panel, Gesture::Pan { fingers: 1, phase, translation, velocity, .. }) => {
                 self.panel_drag(phase, 1.0, translation.y, velocity.y);
             }
+            (Mode::Search, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, .. }) => self.search.open = false,
             (Mode::Panel, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, .. }) => {
                 self.panel_t.to(0.0);
             }
@@ -978,6 +1005,7 @@ impl cosmic::Application for App {
             notes: crate::notes::NotesState::new(),
             reminders: crate::reminders::RemState::new(),
             installed: crate::store::load_installed(),
+            search: Default::default(),
             last_frame: None,
         };
         app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
@@ -1153,14 +1181,8 @@ impl App {
                 self.launcher = false;
             }
             Message::Resized(s) => self.size = s,
-            Message::Launch(k) => {
-                self.launch(k);
-                self.launcher = false;
-                self.qs_open = false;
-                if k == AppKind::Browser {
-                    return self.browser_ensure();
-                }
-            }
+            Message::Launch(k) => return self.update_launch(k),
+            Message::Search(m) => return self.search_update(m),
             Message::Browser(m) => return self.browser_update(m),
             Message::Store(m) => self.store_update(m),
             Message::Pim(m) => return self.pim_update(m),

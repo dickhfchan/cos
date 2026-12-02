@@ -18,6 +18,7 @@ mod weather;
 mod camera;
 mod notes;
 mod reminders;
+mod search;
 mod touch;
 mod view;
 mod widgets;

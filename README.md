@@ -127,6 +127,13 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
+## Search
+
+Tap **Search** above the dock to search the phone, as in iOS Spotlight:
+apps, contacts (by name or number), notes and open reminders appear as
+you type, with a web search that opens in the Browser. Return opens the
+top app; Cancel, Back or a swipe up from the bottom edge closes it.
+
 ## App Store
 
 The **App Store** app (home screen) installs and removes apps, in the iOS
@@ -194,6 +201,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
+| `src/search.rs` | Home screen Search: matching apps, contacts, notes, reminders and a web search |
 | `src/store.rs` | The App Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
@@ -202,7 +210,7 @@ natively with per-finger ids.
 
 Debug and launch options (environment variables):
 
-- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|app:<name>`
+- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|search[:<query>]|app:<name>`
   opens a screen directly (e.g. `app:store`).
 - `COS_URL=servo.org` loads a page in the Browser at startup; separate
   several with `|` to open them as tabs. `COS_TABS=1` starts in the tab

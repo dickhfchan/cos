@@ -121,6 +121,9 @@ pub fn root(app: &App) -> Element<'_, Message> {
     if app.sheet {
         layers.push(action_sheet(app));
     }
+    if app.search.open && app.current_app().is_none() {
+        layers.push(crate::search::view(app));
+    }
     if app.lock_t.v > 0.001 {
         layers.push(lock_layer(app));
     }
@@ -496,7 +499,17 @@ fn page_pill(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center)
             .into()
     };
-    container(container(inner).padding([7, 14]).class(ios::material(0.2, 16.0)))
+    let pill = container(inner).padding([7, 14]).class(ios::material(0.2, 16.0));
+    let pill: Element<'_, Message> = if swiping {
+        pill.into()
+    } else {
+        button::custom(pill)
+            .class(theme::Button::Transparent)
+            .padding(0)
+            .on_press(Message::Search(crate::search::SearchMsg::Open))
+            .into()
+    };
+    container(pill)
         .center_x(Length::Fill)
         .center_y(Length::Fixed(PILL_H))
         .into()
@@ -520,6 +533,11 @@ fn dock(app: &App) -> Element<'_, Message> {
 }
 
 fn home_layer(app: &App) -> Element<'_, Message> {
+    // Search covers the home screen; with no backdrop blur in iced, show
+    // just the wallpaper behind it.
+    if app.search.open && app.current_app().is_none() {
+        return wallpaper_layer(app, widget::space::horizontal().into());
+    }
     let (w, h) = (app.size.width, app.size.height);
     let g = geo(app);
     let mut strip = row![page_home(app)];
