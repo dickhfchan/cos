@@ -127,6 +127,17 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
+## Settings
+
+Laid out like iOS 26 Settings: a profile card, grouped rows showing their
+current values (Wi-Fi, Bluetooth, the computer's real battery level),
+subpages with a round back button (General ▸ About / Software Update /
+Storage with real disk usage, Accessibility, Appearance, Display &
+Brightness with the phone/desktop layout, Search, Wallpaper, Focus, Apps)
+and a floating search bar that finds any setting. Settings ▸ Search chooses
+what home screen Search shows. The chosen wallpaper is saved in
+`~/.config/cos-mobile/wallpaper`.
+
 ## Search
 
 Tap **Search** above the dock to search the phone, as in iOS Spotlight:
@@ -201,6 +212,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
+| `src/settings.rs` | Settings: root list, subpages, settings search, battery and storage readouts |
 | `src/search.rs` | Home screen Search: matching apps, contacts, notes, reminders and a web search |
 | `src/store.rs` | The App Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
@@ -210,7 +222,7 @@ natively with per-finger ids.
 
 Debug and launch options (environment variables):
 
-- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|search[:<query>]|app:<name>`
+- `COS_SCREEN=lock|home|library|control|notifications|switcher|sheet|search[:<query>]|settings:<page>|app:<name>`
   opens a screen directly (e.g. `app:store`).
 - `COS_URL=servo.org` loads a page in the Browser at startup; separate
   several with `|` to open them as tabs. `COS_TABS=1` starts in the tab

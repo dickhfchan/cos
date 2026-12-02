@@ -81,6 +81,20 @@ pub fn results(app: &App, query: &str) -> Results {
         .map(|n| (n.id, n.title(), n.preview()))
         .collect();
     let reminders = app.reminders.items.iter().filter(|r| !r.done && r.title.to_lowercase().contains(&q)).take(4).map(|r| r.title.clone()).collect();
+    let on = app.settings.search_scopes;
+    let (mut contacts, mut notes, mut reminders): (Vec<_>, Vec<_>, Vec<_>) = (contacts, notes, reminders);
+    if !on[1] {
+        contacts.clear();
+    }
+    if !on[2] {
+        notes.clear();
+    }
+    if !on[3] {
+        reminders.clear();
+    }
+    if !on[0] {
+        apps.clear();
+    }
     Results {
         apps: apps.into_iter().map(|(_, k)| k).take(8).collect(),
         contacts: contacts.into_iter().take(4).map(|(_, id, n, p)| (id, n, p)).collect(),
@@ -201,7 +215,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         field = field.on_clear(Message::Search(SearchMsg::Input(String::new())));
     }
     let cancel = ios::flat(t("Cancel", 17.0, Weight::Normal, Color::WHITE), Color::TRANSPARENT, Color::TRANSPARENT, 8.0, Message::Search(SearchMsg::Close)).padding([6, 4]);
-    let header = row![container(field).width(Length::Fill), cancel].spacing(10).align_y(Alignment::Center);
+    let header: Element<'_, Message> = row![container(field).width(Length::Fill), cancel].spacing(10).align_y(Alignment::Center).into();
 
     let mut body = column![].spacing(18);
     let q = s.query.trim();
@@ -250,6 +264,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .collect();
             body = body.push(section("Reminders", rows(items)));
         }
+        if !app.settings.search_scopes[4] {
+            return finish(app, header, body.into());
+        }
         let web = result_row(
             badge(icons::icon(icons::SEARCH, Color::WHITE, 16.0), ios::hex(0x0a84ff)),
             format!("Search the web for “{q}”"),
@@ -259,6 +276,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
         body = body.push(section("Web", web));
     }
 
+    finish(app, header, body.into())
+}
+
+fn finish<'a>(app: &'a App, header: Element<'a, Message>, body: Element<'a, Message>) -> Element<'a, Message> {
     container(column![
         crate::view::status_bar(app, Color::WHITE),
         container(header).padding([4, 16, 12, 16]),

@@ -19,6 +19,7 @@ mod camera;
 mod notes;
 mod reminders;
 mod search;
+mod settings;
 mod touch;
 mod view;
 mod widgets;

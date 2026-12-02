@@ -13,9 +13,6 @@ const fn path(d: &'static str) -> &'static str {
 pub const TOUCH: &str = path(
     r#"<circle cx="9" cy="9" r="2.4"/><circle cx="16" cy="13.5" r="2.4"/><circle cx="9" cy="9" r="5.6" opacity=".5"/><circle cx="16" cy="13.5" r="5.6" opacity=".5"/>"#,
 );
-pub const PHOTOS: &str = path(
-    r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M3.5 16.5l5-5 4 4 2.5-2.5 5.5 5"/><circle cx="16" cy="9" r="1.6"/>"#,
-);
 pub const FILES: &str = path(
     r#"<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10.5h18"/>"#,
 );
@@ -42,6 +39,16 @@ pub const FOLDER: &str = FILES;
 pub const DOC: &str = path(r#"<path d="M6.5 3h7l4 4v14h-11z"/><path d="M13.5 3v4h4M9 12h6M9 15.5h6"/>"#);
 pub const CLOSE: &str = path(r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>"#);
 pub const DESKTOP: &str = path(r#"<rect x="2.8" y="4" width="18.4" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>"#);
+/// Settings row glyphs.
+pub const GEAR: &str = path(r#"<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.4"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1"/>"#);
+pub const ACCESS: &str = path(r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.4" r="1.2" fill="COLOR"/><path d="M7.2 10.2h9.6M12 10.2v4.3l-2.6 4.4M12 14.5l2.6 4.4"/>"#);
+pub const APPEARANCE: &str = path(r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="COLOR"/>"#);
+pub const BATTERY: &str = path(r#"<rect x="2.5" y="7.5" width="17" height="9" rx="2.5"/><path d="M21.6 10.5v3"/><rect x="4.6" y="9.6" width="10" height="4.8" rx="1" fill="COLOR" stroke="none"/>"#);
+pub const DEVICE: &str = path(r#"<rect x="7" y="2.8" width="10" height="18.4" rx="2.4"/><path d="M10.5 18h3"/>"#);
+pub const STORAGE: &str = path(r#"<path d="M3.5 13l2.5-6.5h12l2.5 6.5v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5zM3.5 13h17"/><circle cx="16.8" cy="16" r=".7" fill="COLOR"/>"#);
+pub const UPDATE: &str = path(r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.2v4.3h-4.3"/>"#);
+pub const FLOWER: &str = path(r#"<circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="6.6" r="3"/><circle cx="12" cy="17.4" r="3"/><circle cx="6.6" cy="12" r="3"/><circle cx="17.4" cy="12" r="3"/>"#);
+pub const CHECK: &str = path(r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#);
 pub const GRID: &str = path(r#"<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>"#);
 
 pub fn battery(level: f32) -> String {

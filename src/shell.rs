@@ -146,6 +146,7 @@ pub enum Message {
     Notes(crate::notes::NotesMsg),
     Reminders(crate::reminders::RemMsg),
     Search(crate::search::SearchMsg),
+    Settings(crate::settings::SetMsg),
     /// Debug: a rendered screenshot of the window (COS_SHOT).
     Shot(cosmic::iced::window::Screenshot),
     // iOS extras
@@ -252,6 +253,7 @@ pub struct App {
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
     pub search: crate::search::SearchState,
+    pub settings: crate::settings::SettingsState,
 
     last_frame: Option<Instant>,
 }
@@ -403,6 +405,18 @@ impl App {
                 self.sw_scroll.set(2.0);
             }
             "sheet" => self.sheet = true,
+            s if s.starts_with("settings:") => {
+                let name = &s[9..];
+                self.launch(AppKind::Settings);
+                self.app_t.set(1.0);
+                if let Some(pg) = crate::settings::page_named(name) {
+                    self.settings.stack.push(pg);
+                    if pg == crate::settings::Page::Storage {
+                        self.settings_update(crate::settings::SetMsg::Back);
+                        self.settings_update(crate::settings::SetMsg::Open(pg));
+                    }
+                }
+            }
             s if s.starts_with("search") => {
                 self.search = crate::search::SearchState { open: true, query: s.strip_prefix("search:").unwrap_or("").to_string() };
             }
@@ -607,6 +621,9 @@ impl App {
             return;
         }
         if self.current_app() == Some(AppKind::Browser) && self.browser_back() {
+            return;
+        }
+        if self.current_app() == Some(AppKind::Settings) && self.settings_back() {
             return;
         }
         if self.current_app() == Some(AppKind::Store) && self.store_back() {
@@ -984,7 +1001,7 @@ impl cosmic::Application for App {
             dnd: false,
             brightness: 1.0,
             volume: 0.6,
-            wallpaper: 0,
+            wallpaper: crate::settings::load_wallpaper(),
             notifications: Vec::new(),
             layout_pref: LayoutPref::Auto,
             monitor: None,
@@ -1006,6 +1023,7 @@ impl cosmic::Application for App {
             reminders: crate::reminders::RemState::new(),
             installed: crate::store::load_installed(),
             search: Default::default(),
+            settings: crate::settings::SettingsState::new(),
             last_frame: None,
         };
         app.notify("Welcome to COSMIC Mobile", "Pull down at the top right for Control Center.");
@@ -1118,6 +1136,9 @@ impl App {
             }
             Message::Tick => {
                 self.now = chrono::Local::now();
+                if chrono::Timelike::second(&self.now) == 0 {
+                    self.settings.refresh_battery();
+                }
                 let layout = if std::mem::take(&mut self.pending_layout) {
                     self.set_layout(self.layout_pref)
                 } else {
@@ -1183,6 +1204,7 @@ impl App {
             Message::Resized(s) => self.size = s,
             Message::Launch(k) => return self.update_launch(k),
             Message::Search(m) => return self.search_update(m),
+            Message::Settings(m) => self.settings_update(m),
             Message::Browser(m) => return self.browser_update(m),
             Message::Store(m) => self.store_update(m),
             Message::Pim(m) => return self.pim_update(m),
@@ -1235,7 +1257,10 @@ impl App {
             }
             Message::ClearNotifications => self.notifications.clear(),
             Message::DismissSheet => self.sheet = false,
-            Message::NextWallpaper => self.wallpaper = (self.wallpaper + 1) % crate::view::WALLPAPERS.len(),
+            Message::NextWallpaper => {
+                self.wallpaper = (self.wallpaper + 1) % crate::view::WALLPAPERS.len();
+                crate::settings::save_wallpaper(self.wallpaper);
+            }
             Message::LabFingers(f) => self.apps.lab_fingers(f),
             Message::LabGesture(g) => self.apps.lab_gesture(g),
             Message::LabClear => self.apps.lab_clear(),

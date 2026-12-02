@@ -355,7 +355,7 @@ pub fn section<'a>(p: &Palette, header: Option<&'a str>, cells: Vec<Cell<'a>>, f
             );
         }
     }
-    col = col.push(container(group).width(Length::Fill).class(solid(p.cell, 10.0)));
+    col = col.push(container(group).width(Length::Fill).class(solid(p.cell, 24.0)));
     if let Some(f) = footer {
         col = col.push(container(t(f, 13.0, Weight::Normal, p.secondary)).padding([7, 16, 0, 16]));
     }

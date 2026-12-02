@@ -43,6 +43,21 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Color {
     Color::from_rgb8(r, g, b)
 }
 
+/// A wallpaper with rounded corners (Settings ▸ Wallpaper previews).
+pub fn wallpaper_rounded(i: usize, radius: f32) -> theme::Container<'static> {
+    let (a, b, c) = WALLPAPERS[i];
+    theme::Container::custom(move |_| container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(std::f32::consts::PI * 0.85))
+                .add_stop(0.0, rgb(a))
+                .add_stop(0.55, rgb(b))
+                .add_stop(1.0, rgb(c)),
+        ))),
+        border: Border { radius: radius.into(), ..Default::default() },
+        ..Default::default()
+    })
+}
+
 pub fn wallpaper(i: usize) -> theme::Container<'static> {
     let (a, b, c) = WALLPAPERS[i];
     theme::Container::custom(move |_| container::Style {
@@ -173,7 +188,7 @@ fn status_bar_with<'a>(app: &'a App, color: Color, left: Element<'a, Message>) -
     if app.wifi {
         right = right.push(widget::svg(icons::handle(icons::IOS_WIFI, color, 2.4)).width(18).height(18));
     }
-    right = right.push(widget::svg(icons::handle(&icons::ios_battery(0.87), color, 1.0)).width(28).height(28));
+    right = right.push(widget::svg(icons::handle(&icons::ios_battery(app.settings.battery.map_or(1.0, |b| b.0)), color, 1.0)).width(28).height(28));
     container(
         row![
             container(left).center_x(Length::Fixed(side)),

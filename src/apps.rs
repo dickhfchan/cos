@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use cosmic::iced::advanced::image as img;
 use cosmic::iced::{Alignment, Border, Color, Length};
-use cosmic::widget::{self, button, column, container, row, text};
+use cosmic::widget::{self, column, container, row, text};
 use cosmic::{Element, theme};
 
 use cosmic::iced::font::Weight;
@@ -13,7 +13,7 @@ use cosmic::iced::font::Weight;
 use crate::gesture::{Gesture, Phase, Pt};
 use crate::ios::{self, Palette};
 use crate::icons;
-use crate::shell::{ACCENTS, App, Message, Qs};
+use crate::shell::{App, Message};
 use crate::touch::{Accept, touch_surface};
 use crate::widgets::{Stroke, finger_color, photo, sketch};
 
@@ -614,7 +614,8 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Weather
         | AppKind::Camera
         | AppKind::Notes
-        | AppKind::Reminders => body(app, kind),
+        | AppKind::Reminders
+        | AppKind::Settings => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
             let p = if matches!(kind, AppKind::Terminal | AppKind::Clock) { Palette::new(true) } else { p };
@@ -638,7 +639,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
     let p = ios::palette(app);
     let a = &app.apps;
     match kind {
-        AppKind::Settings => settings_view(app),
+        AppKind::Settings => crate::settings::view(app),
         AppKind::TouchLab => {
             let canvas = touch_surface(sketch(&a.strokes, &a.live))
                 .accept(Accept { edges: false, ..Accept::ALL })
@@ -742,175 +743,6 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         // Web apps run in the Browser and never show on their own.
         AppKind::Web(_) => crate::browser_app::view(app),
     }
-}
-
-fn settings_view(app: &App) -> Element<'_, Message> {
-    use crate::shell::LayoutPref;
-    let p = ios::palette(app);
-    let on_off = |b: bool| ios::t(if b { "On" } else { "Off" }, 17.0, Weight::Normal, p.secondary);
-
-    let profile = ios::section(
-        &p,
-        None,
-        vec![
-            ios::cell(
-                row![
-                    container(ios::t("C", 28.0, Weight::Semibold, Color::WHITE))
-                        .center(Length::Fixed(60.0))
-                        .class(ios::solid(p.gray, 30.0)),
-                    column![
-                        ios::t("COSMIC Mobile", 22.0, Weight::Normal, p.label),
-                        ios::t("libcosmic · iced · multi-touch", 13.0, Weight::Normal, p.secondary),
-                    ]
-                    .spacing(2),
-                ]
-                .spacing(14)
-                .align_y(Alignment::Center)
-                .padding([10, 0])
-                .into(),
-            ),
-        ],
-        None,
-    );
-
-    let connectivity = ios::section(
-        &p,
-        None,
-        vec![
-            ios::cell(ios::body(&p, "Airplane Mode"))
-                .icon(ios::row_icon(icons::AIRPLANE, p.orange))
-                .trailing(ios::switch(&p, app.airplane, Message::Toggle(Qs::Airplane))),
-            ios::cell(ios::body(&p, "Wi-Fi"))
-                .icon(ios::row_icon(icons::WIFI, p.blue))
-                .trailing(ios::switch(&p, app.wifi, Message::Toggle(Qs::Wifi))),
-            ios::cell(ios::body(&p, "Bluetooth"))
-                .icon(ios::row_icon(icons::BLUETOOTH, p.blue))
-                .trailing(ios::switch(&p, app.bluetooth, Message::Toggle(Qs::Bluetooth))),
-            ios::cell(ios::body(&p, "Focus"))
-                .icon(ios::row_icon(icons::MOON, p.indigo))
-                .trailing(on_off(app.dnd))
-                .chevron()
-                .on_press(Message::Toggle(Qs::Dnd)),
-        ],
-        None,
-    );
-
-    let accents = ACCENTS.iter().enumerate().fold(row![].spacing(12), |r, (i, (_, (cr, cg, cb)))| {
-        let c = Color::from_rgb(*cr, *cg, *cb);
-        let selected = i == app.accent;
-        r.push(
-            button::custom(widget::space::horizontal().width(Length::Fixed(28.0)).height(Length::Fixed(28.0)))
-                .class(theme::Button::Custom {
-                    active: Box::new(move |_, t| swatch(c, selected, t)),
-                    disabled: Box::new(move |t| swatch(c, selected, t)),
-                    hovered: Box::new(move |_, t| swatch(c, selected, t)),
-                    pressed: Box::new(move |_, t| swatch(c, true, t)),
-                })
-                .padding(0)
-                .on_press(Message::Accent(i)),
-        )
-    });
-
-    let display = ios::section(
-        &p,
-        Some("Display & Brightness"),
-        vec![
-            ios::cell(ios::body(&p, "Dark Appearance"))
-                .icon(ios::row_icon(icons::MOON, p.gray))
-                .trailing(ios::switch(&p, app.dark, Message::Toggle(Qs::Dark))),
-            ios::cell(
-                row![
-                    icons::icon(icons::SUN, p.secondary, 16.0),
-                    widget::slider(0.2..=1.0, app.brightness, Message::Brightness).step(0.01_f32),
-                    icons::icon(icons::SUN, p.secondary, 24.0),
-                ]
-                .width(Length::Fill)
-                .spacing(12)
-                .align_y(Alignment::Center)
-                .into(),
-            ),
-            ios::cell(ios::body(&p, "Accent")).trailing(accents.into()),
-            ios::cell(ios::body(&p, "Wallpaper"))
-                .icon(ios::row_icon(icons::PHOTOS, p.teal))
-                .trailing(ios::t("Next", 17.0, Weight::Normal, p.secondary))
-                .chevron()
-                .on_press(Message::NextWallpaper),
-        ],
-        None,
-    );
-
-    let sel = match app.layout_pref {
-        LayoutPref::Auto => 0,
-        LayoutPref::Phone => 1,
-        LayoutPref::Desktop => 2,
-    };
-    let display_info = match app.monitor {
-        Some(m) => format!(
-            "Auto uses the phone layout on the built-in display and the desktop layout on another display or in a large window. This display: {:.0}×{:.0}{}.",
-            m.width,
-            m.height,
-            if app.docked { " (external)" } else { "" }
-        ),
-        None => "Auto uses the phone layout on the built-in display and the desktop layout on another display or in a large window.".into(),
-    };
-    let layout = column![
-        container(ios::t("LAYOUT", 13.0, Weight::Normal, p.secondary)).padding([0, 32, 7, 32]),
-        container(
-            container(ios::segmented(
-                &p,
-                &[
-                    ("Auto", Message::SetLayout(LayoutPref::Auto)),
-                    ("Phone", Message::SetLayout(LayoutPref::Phone)),
-                    ("Desktop", Message::SetLayout(LayoutPref::Desktop)),
-                ],
-                sel,
-            ))
-            .padding(12)
-            .class(ios::solid(p.cell, 10.0)),
-        )
-        .padding([0, 16]),
-        container(ios::t(display_info, 13.0, Weight::Normal, p.secondary)).padding([7, 32, 0, 32]),
-    ];
-
-    let touch = ios::section(
-        &p,
-        Some("Touch"),
-        vec![
-            ios::cell(ios::body(&p, "Show Touches"))
-                .icon(ios::row_icon(icons::TOUCH, p.pink))
-                .trailing(ios::switch(&p, app.show_touches, Message::Toggle(Qs::Touches))),
-        ],
-        Some(
-            "Swipe up from the bottom to go home; pause for open apps. Pull down at the top right for Control Center, \
-             top left for notifications. Swipe from the left edge to go back. Three fingers left/right switch apps.\n\n\
-             Without a touchscreen: Option-drag pinches and rotates, Option-Shift-drag pans with two fingers, \
-             Ctrl- or Cmd-drag swipes with three.",
-        ),
-    );
-
-    let lock = ios::section(
-        &p,
-        None,
-        vec![ios::cell(ios::t("Lock Screen", 17.0, Weight::Normal, p.red)).on_press(Message::Lock)],
-        None,
-    );
-
-    widget::scrollable(
-        column![profile, connectivity, display, layout, touch, lock].spacing(34).padding([8, 0, 30, 0]),
-    )
-    .height(Length::Fill)
-    .into()
-}
-
-fn swatch(c: Color, selected: bool, t: &cosmic::Theme) -> button::Style {
-    let mut s = button::Style::new();
-    s.background = Some(c.into());
-    s.border_radius = 14.0.into();
-    if selected {
-        s.border_width = 3.0;
-        s.border_color = t.cosmic().on_bg_color().into();
-    }
-    s
 }
 
 fn calculator_view(app: &App) -> Element<'_, Message> {
