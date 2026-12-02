@@ -442,6 +442,17 @@ impl Recognizer {
                     });
                 }
             }
+            // Press and drag: a held finger that then moves becomes a pan
+            // (home screen icons are picked up this way).
+            Some(Active::LongPress) if n == 1 => {
+                let f = *self.fingers.values().next().unwrap();
+                let d = f.pos.sub(f.start);
+                if d.len() > self.cfg.slop {
+                    self.active = Some(Active::Pan(1));
+                    self.anchor_centroid = f.start;
+                    out.push(Gesture::Pan { fingers: 1, phase: Phase::Began, start: f.start, translation: d, velocity: v });
+                }
+            }
             Some(Active::Edge(edge)) => {
                 let f = *self.fingers.values().next().unwrap();
                 out.push(Gesture::EdgeSwipe {
@@ -618,6 +629,18 @@ mod tests {
         let g = r.tick(ms(t, 500));
         assert!(matches!(g[0], Gesture::LongPress { .. }));
         assert!(r.up(1, Pt::new(200., 400.), ms(t, 700)).is_empty());
+    }
+
+    #[test]
+    fn long_press_then_drag() {
+        let (mut r, t) = rec();
+        r.down(1, Pt::new(200., 400.), t);
+        assert!(matches!(r.tick(ms(t, 500))[0], Gesture::LongPress { .. }));
+        let g = r.moved(1, Pt::new(260., 420.), ms(t, 600));
+        let Gesture::Pan { phase: Phase::Began, start, .. } = g[0] else { panic!("{g:?}") };
+        assert_eq!((start.x, start.y), (200., 400.));
+        let g = r.up(1, Pt::new(260., 420.), ms(t, 700));
+        assert!(g.iter().any(|g| matches!(g, Gesture::Pan { phase: Phase::Ended, .. })));
     }
 
     #[test]

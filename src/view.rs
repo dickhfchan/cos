@@ -234,6 +234,108 @@ pub fn launcher<'a>(app: &App, kind: AppKind, label: bool) -> Element<'a, Messag
     launcher_sized(kind, label, ICON, app.badge(kind))
 }
 
+/// A home screen or dock icon: a plain launcher, or while editing a
+/// jiggling one with a "−" badge (`removable`), or an empty slot while it's
+/// being dragged.
+fn home_icon<'a>(app: &App, kind: AppKind, label: bool, removable: bool) -> Element<'a, Message> {
+    if !app.edit_home {
+        return launcher(app, kind, label);
+    }
+    if app.drag.as_ref().is_some_and(|d| d.kind == kind) {
+        return widget::space::horizontal().width(Length::Fixed(ICON)).height(Length::Fixed(ICON)).into();
+    }
+    let mut tile = app_tile(kind, ICON);
+    if removable && kind.removable() {
+        tile = with_minus(tile, kind);
+    }
+    // Each icon wobbles a little out of step with its neighbours.
+    let seed = kind.id().bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) as f32 % 6.28;
+    let tm = app.edit_since.elapsed().as_secs_f32();
+    let (dx, dy) = ((tm * 17.0 + seed).sin() * 1.1, (tm * 13.0 + seed * 1.7).cos() * 0.8);
+    let tile = transform(tile).size(Length::Fixed(ICON), Length::Fixed(ICON)).inner(Size::new(ICON, ICON)).offset(dx, dy).overflow();
+    let mut col = column![tile].spacing(6).align_x(Alignment::Center);
+    if label {
+        col = col.push(t(kind.name(), 12.0, Weight::Normal, WHITE));
+    }
+    col.into()
+}
+
+/// The grey "−" that removes an app while editing, over the top-left corner.
+fn with_minus<'a>(tile: Element<'a, Message>, kind: AppKind) -> Element<'a, Message> {
+    let d = 24.0;
+    let minus = ios::flat(
+        container(container(widget::space::horizontal()).width(Length::Fixed(10.0)).height(Length::Fixed(2.2)).class(fill(Color::BLACK, 1.0)))
+            .center(Length::Fixed(d)),
+        Color::from_rgba(0.88, 0.88, 0.9, 0.96),
+        Color::from_rgba(0.7, 0.7, 0.74, 0.96),
+        d / 2.0,
+        Message::RemoveApp(kind),
+    );
+    let over = d * 0.4;
+    let inner = Size::new(ICON + over, ICON + over);
+    let layers = stack![container(tile).padding([over, 0.0, 0.0, over]), minus];
+    transform(layers).size(Length::Fixed(ICON), Length::Fixed(ICON)).inner(inner).offset(-over, -over).overflow().into()
+}
+
+/// The icon being dragged, under the finger.
+fn dragged_icon(app: &App) -> Option<Element<'_, Message>> {
+    let d = app.drag.as_ref()?;
+    let s = ICON * 1.12;
+    let (x, y) = (d.pos.x - d.grab.x - s / 2.0, d.pos.y - d.grab.y - s / 2.0);
+    Some(transform(app_tile(d.kind, s)).size(Length::Fill, Length::Fill).inner(Size::new(s, s)).offset(x, y).overflow().into())
+}
+
+/// The app under `(x, y)` on the home page shown (not the dock), if any.
+/// `slack` widens each icon's hit area.
+pub fn icon_at(app: &App, x: f32, y: f32, slack: f32) -> Option<AppKind> {
+    let page = app.page_t.v.round() as usize;
+    let pages = app_pages(app);
+    let apps = pages.get(page)?;
+    apps.iter().copied().find(|k| {
+        icon_frame(app, *k).is_some_and(|(cx, cy, s)| (x - cx).abs() <= s / 2.0 + slack && (y - cy).abs() <= s / 2.0 + slack)
+    })
+}
+
+/// Where in the installed apps the slot under `(x, y)` is, on the page
+/// shown (None above the grid or on the App Library).
+pub fn slot_at(app: &App, x: f32, y: f32) -> Option<usize> {
+    let g = geo(app);
+    let page = app.page_t.v.round() as usize;
+    if page >= app_pages(app).len() || app.installed.is_empty() {
+        return None;
+    }
+    let top = if page == 0 { STATUS_H + 10.0 + g.ws + 22.0 + 20.0 } else { STATUS_H + 10.0 };
+    if y < top - APP_ROW_SP {
+        return None;
+    }
+    let rows = if page == 0 { HOME_ROWS } else { PAGE_ROWS };
+    let col = ((x - SIDE + g.sp / 2.0) / (ICON + g.sp)).floor().clamp(0.0, 3.0) as usize;
+    let row = (((y - top) / (APP_ROW_H + APP_ROW_SP)).floor().max(0.0) as usize).min(rows - 1);
+    let start = if page == 0 { 0 } else { HOME_ROWS * 4 + (page - 1) * PAGE_ROWS * 4 };
+    Some((start + row * 4 + col).min(app.installed.len() - 1))
+}
+
+/// While editing: Wallpaper on the left, Done on the right, in place of the
+/// status bar.
+fn edit_bar(app: &App) -> Element<'_, Message> {
+    let pill = |label: &'static str, msg: Message| -> Element<'_, Message> {
+        ios::flat(
+            container(t(label, 15.0, Weight::Semibold, WHITE)).padding([6, 14]),
+            Color::from_rgba(1.0, 1.0, 1.0, 0.22),
+            Color::from_rgba(1.0, 1.0, 1.0, 0.36),
+            16.0,
+            msg,
+        )
+        .into()
+    };
+    let _ = app;
+    container(row![pill("Wallpaper", Message::NextWallpaper), widget::space::horizontal(), pill("Done", Message::EditDone)].align_y(Alignment::Center))
+        .padding([0, 18])
+        .center_y(Length::Fixed(STATUS_H))
+        .width(Length::Fill)
+        .into()
+}
+
 /// The red count in an icon's top-right corner, as on iOS. `tile` is the
 /// tappable icon; the badge overhangs its corner. Buttons and stacks clip
 /// to their bounds, so the badge sits outside the button in a larger stack
@@ -438,7 +540,7 @@ fn page_home(app: &App) -> Element<'_, Message> {
     let rows = home.len().div_ceil(4).max(1);
     let apps = home.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
         c.push(chunk.iter().fold(row![], |r, k| {
-            r.push(container(launcher(app, *k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+            r.push(container(home_icon(app, *k, true, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
         }))
     });
     let apps_h = rows as f32 * APP_ROW_H + (rows - 1) as f32 * APP_ROW_SP;
@@ -461,7 +563,7 @@ fn page_apps<'a>(app: &'a App, apps: &'a [AppKind]) -> Element<'a, Message> {
     let cell = ICON + g.sp;
     let grid = apps.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
         c.push(chunk.iter().fold(row![], |r, k| {
-            r.push(container(launcher(app, *k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+            r.push(container(home_icon(app, *k, true, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
         }))
     });
     container(grid)
@@ -569,7 +671,7 @@ fn dock(app: &App) -> Element<'_, Message> {
     let cell = ICON + g.dock_sp;
     let r = AppKind::DOCK
         .iter()
-        .fold(row![], |r, k| r.push(container(launcher(app, *k, false)).center_x(Length::Fixed(cell))));
+        .fold(row![], |r, k| r.push(container(home_icon(app, *k, false, false)).center_x(Length::Fixed(cell))));
     container(
         container(r)
             .padding([0.0, 15.0 - g.dock_sp / 2.0])
@@ -599,13 +701,17 @@ fn home_layer(app: &App) -> Element<'_, Message> {
         .inner(Size::new(w * app.page_count() as f32, g.pages_h))
         .offset(-app.page_t.v * w, 0.0);
 
-    let content = column![status_bar(app, WHITE), pages, page_pill(app), dock(app), spacer(DOCK_BOTTOM)];
+    let top = if app.edit_home { edit_bar(app) } else { status_bar(app, WHITE) };
+    let content = column![top, pages, page_pill(app), dock(app), spacer(DOCK_BOTTOM)];
     // The home screen zooms slightly as an app opens over it.
     let zoom = if app.current.is_some() { 1.0 + 0.07 * app.app_t.v.clamp(0.0, 1.0) } else { 1.0 };
     let s = app.home_scale.v * zoom;
     let s = if (s - 1.0).abs() < 1e-3 { 1.0 } else { s };
     let content = transform(content).scale(s).offset(w * (1.0 - s) / 2.0, h * (1.0 - s) / 2.0);
-    wallpaper_layer(app, content.into())
+    match dragged_icon(app) {
+        Some(icon) => wallpaper_layer(app, stack![content, icon].into()),
+        None => wallpaper_layer(app, content.into()),
+    }
 }
 
 // ---------------------------------------------------------------------------

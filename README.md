@@ -127,6 +127,15 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
+## Editing the home screen
+
+Touch and hold an app (or empty space) and the icons jiggle, as on iOS.
+Drag an app to move it; the others make room, and holding it at a screen
+edge moves to the next page. Tap an app's "−" to remove it (reinstall it
+from the App Store), Wallpaper (top left) to change the wallpaper, and
+Done, empty space or a swipe up to finish. The order is saved with the
+installed apps. The dock stays as it is.
+
 ## Stocks
 
 A watchlist of live quotes from Yahoo Finance's public chart endpoint (no
@@ -237,6 +246,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
+| `src/home_edit.rs` | Editing the home screen: pick up, drag and drop, move between pages, remove |
 | `src/stocks.rs` | Stocks: watchlist, quotes and charts from Yahoo Finance, symbol search |
 | `src/notify.rs` | Notifications (app, time, banner, tap to open), event and reminder alerts, icon badges |
 | `src/settings.rs` | Settings: root list, subpages, settings search, battery and storage readouts |

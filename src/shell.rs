@@ -161,6 +161,8 @@ pub enum Message {
     Volume(f32),
     Accent(usize),
     ClearNotifications,
+    EditDone,
+    RemoveApp(AppKind),
     OpenNote(u64),
     DismissSheet,
     NextWallpaper,
@@ -256,6 +258,10 @@ pub struct App {
     /// and saved across restarts.
     pub installed: Vec<AppKind>,
     pub search: crate::search::SearchState,
+    /// Editing the home screen (icons jiggle; drag to move, "−" removes).
+    pub edit_home: bool,
+    pub edit_since: Instant,
+    pub drag: Option<crate::home_edit::HomeDrag>,
     pub settings: crate::settings::SettingsState,
 
     last_frame: Option<Instant>,
@@ -495,9 +501,11 @@ impl App {
             Mode::Home => Accept {
                 edges: true,
                 pan1: true,
-                pinch: true,
+                pinch: !self.edit_home,
                 pan3: true,
                 long_press: true,
+                // While editing, a tap on empty space ends it.
+                taps: self.edit_home,
                 ..none
             },
         }
@@ -587,6 +595,7 @@ impl App {
         self.launcher = false;
         self.qs_open = false;
         self.search.open = false;
+        self.end_edit();
         if k == AppKind::Browser {
             return self.browser_ensure();
         }
@@ -631,6 +640,10 @@ impl App {
     }
 
     fn back(&mut self) {
+        if self.edit_home && !self.app_shown() {
+            self.end_edit();
+            return;
+        }
         if self.search.open && !self.app_shown() {
             self.search.open = false;
             return;
@@ -805,6 +818,11 @@ impl App {
                     self.home_drag_y.set(translation.y * 0.5);
                 }
             }
+            (Mode::Home, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, translation, .. }) if self.edit_home => {
+                if translation.y < -60.0 {
+                    self.end_edit();
+                }
+            }
             (Mode::Home, Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Ended, translation, .. }) => {
                 if translation.y < -60.0 {
                     self.open_switcher();
@@ -830,6 +848,21 @@ impl App {
                 } else {
                     self.back = Some((edge, amount, start.y));
                     self.back_x.set(sign * amount);
+                }
+            }
+
+            // Editing: drag an app (picked up by touch and hold, or by
+            // dragging it while the icons jiggle).
+            (Mode::Home, Gesture::Pan { fingers: 1, phase, start, translation, .. })
+                if self.drag.is_some()
+                    || (self.edit_home && phase == Phase::Began && crate::view::icon_at(self, start.x, start.y, 0.0).is_some()) =>
+            {
+                if self.drag.is_none() {
+                    self.pick_up(start);
+                }
+                self.drag_to(Pt::new(start.x + translation.x, start.y + translation.y));
+                if phase.is_final() {
+                    self.drop_icon();
                 }
             }
 
@@ -906,7 +939,14 @@ impl App {
                 }
             }
 
-            (Mode::Home, Gesture::LongPress { .. }) => self.sheet = true,
+            // Touch and hold: edit the home screen (and pick up the app).
+            (Mode::Home, Gesture::LongPress { pos }) => self.start_edit(pos),
+            (Mode::Home, Gesture::Tap { pos, .. }) if self.edit_home => {
+                // Tapping empty space (not an icon or the top buttons) ends editing.
+                if pos.y > STATUS_H && crate::view::icon_at(self, pos.x, pos.y, 14.0).is_none() {
+                    self.end_edit();
+                }
+            }
 
             // App switcher.
             (Mode::Switcher, Gesture::Pan { fingers: 1, phase, start, translation, velocity }) => {
@@ -1042,6 +1082,9 @@ impl cosmic::Application for App {
             reminders: crate::reminders::RemState::new(),
             installed: crate::store::load_installed(),
             search: Default::default(),
+            edit_home: false,
+            edit_since: Instant::now(),
+            drag: None,
             settings: crate::settings::SettingsState::new(),
             last_frame: None,
         };
@@ -1096,6 +1139,7 @@ impl cosmic::Application for App {
             || self.camera_animating()
             || self.camera_wants_start()
             || self.alerts.banner.is_some()
+            || self.edit_home
         {
             subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
         }
@@ -1122,6 +1166,7 @@ impl App {
         match message {
             Message::Gesture(g) => return self.on_gesture(g),
             Message::Frame(t) => {
+                self.drag_frame();
                 if self.alerts.banner.is_some_and(|(_, at)| at.elapsed().as_secs_f32() > crate::notify::BANNER_SECS) {
                     self.alerts.banner = None;
                 }
@@ -1228,6 +1273,8 @@ impl App {
                 self.launcher = false;
             }
             Message::Resized(s) => self.size = s,
+            // Icons don't open apps while the home screen is being edited.
+            Message::Launch(_) if self.edit_home && !self.app_shown() => {}
             Message::Launch(k) => return self.update_launch(k),
             Message::Search(m) => return self.search_update(m),
             Message::Settings(m) => self.settings_update(m),
@@ -1247,6 +1294,7 @@ impl App {
             }
             Message::Back => self.back(),
             Message::Lock => {
+                self.end_edit();
                 self.go_home();
                 self.locked = true;
                 self.lock_t.to(1.0);
@@ -1282,6 +1330,8 @@ impl App {
                 self.accent = i;
                 return self.apply_theme();
             }
+            Message::EditDone => self.end_edit(),
+            Message::RemoveApp(k) => self.remove_from_home(k),
             Message::ClearNotifications => {
                 self.alerts.list.clear();
                 self.alerts.banner = None;

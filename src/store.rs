@@ -247,7 +247,7 @@ impl App {
         AppKind::DOCK.iter().copied().chain(self.installed.iter().copied()).collect()
     }
 
-    fn save_installed(&self) {
+    pub(crate) fn save_installed(&self) {
         let Some(path) = save_path() else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
