@@ -127,9 +127,9 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
-## Store
+## App Store
 
-The **Store** app (home screen) installs and removes apps, in the iOS
+The **App Store** app (home screen) installs and removes apps, in the iOS
 style: Today stories, an Apps list, Search, app pages, and GET → progress
 ring → OPEN buttons.
 
@@ -139,7 +139,7 @@ ring → OPEN buttons.
 - **Optional built-in apps** (Photos, Touch Lab, Calculator, Clock,
   Contacts, Calendar, Music, Weather, Camera, Notes, Reminders) can be
   removed from their app page and reinstalled.
-  The dock apps, Files, Terminal and the Store stay.
+  The dock apps, Files, Terminal and the App Store stay.
 - Installed apps go on the home screen (three rows under the widgets, then
   further pages), in the App Library (a Web Apps folder and Recently
   Added) and in the desktop launcher. The list is saved in
@@ -194,7 +194,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
-| `src/store.rs` | The Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
+| `src/store.rs` | The App Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
 | `src/view.rs` | Lock screen, home pages + dock, app layer, switcher, quick settings panel, options sheet |
 | `src/apps.rs` | Built-in apps: Settings (live COSMIC theme + accent), Touch Lab, Photos, Files, Terminal, Calculator, Clock |
 | `src/ios.rs` | iOS-style design layer: system palette, type, switch, segmented control, inset grouped lists, nav bar |
