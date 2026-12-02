@@ -188,7 +188,7 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Camera => CAMERA_ART.into(),
         AppKind::Notes => r##"<rect x="0" y="0" width="100" height="27" fill="#ffd426"/><path d="M0 27h100" stroke="#e0b400" stroke-width="1.5"/><path d="M14 44h72M14 58h72M14 72h72M14 86h50" stroke="#d6d0bd" stroke-width="2.5"/>"##.into(),
         AppKind::Reminders => r##"<circle cx="27" cy="31" r="7.5" fill="#0a84ff"/><circle cx="27" cy="51" r="7.5" fill="#ff3b30"/><circle cx="27" cy="71" r="7.5" fill="#ff9f0a"/><path d="M43 31h36M43 51h36M43 71h36" stroke="#c7c7cc" stroke-width="4" stroke-linecap="round"/>"##.into(),
-        AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
+        AppKind::Phone => PHONE_ART.into(),
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
         AppKind::Contacts => CONTACTS_ART.into(),
         AppKind::Calendar => calendar_icon(),
@@ -241,6 +241,15 @@ fn settings_icon() -> String {
     s.push_str(r##"<circle cx="50" cy="50" r="5.5"/></g><circle cx="50" cy="50" r="2" fill="#6e6e74"/>"##);
     s
 }
+
+/// Phone, after the iOS icon: a large white handset with a soft shadow on
+/// bright green.
+const PHONE_ART: &str = concat!(
+    r##"<defs><linearGradient id="hw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#eafbe9"/></linearGradient>"##,
+    shadow_filter!("hp", "1.8", "1.6", ".22"),
+    r##"</defs><g transform="translate(50 50) scale(1.06) translate(-47 -51)" filter="url(#hp)" fill="url(#hw)">"##,
+    r##"<path d="M24.5 23.5c2.6-2.6 6.8-2.5 9.3.2l7.6 8.4c2.2 2.4 2.1 6.1-.2 8.4l-4.4 4.4c3.6 7.4 9.8 13.6 17.2 17.2l4.4-4.4c2.3-2.3 6-2.4 8.4-.2l8.4 7.6c2.7 2.5 2.8 6.7.2 9.3l-4.6 4.6c-3.6 3.6-9.1 4.6-13.7 2.5C40.6 74.7 25.3 59.4 18.5 43.1c-2.1-4.6-1.1-10.1 2.5-13.7z"/></g>"##,
+);
 
 /// Photos: two tilted prints on a sunset background; the front one is a
 /// small landscape (sky, sun, hills, lake), the back one a dusk sky.
