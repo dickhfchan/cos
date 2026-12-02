@@ -436,6 +436,12 @@ impl App {
         crate::view::app_pages(self).len() + 1
     }
 
+    /// Whether an app is on screen (or opening). `current` keeps the last
+    /// app after going home, for the zoom-out animation, so it isn't enough.
+    pub fn app_shown(&self) -> bool {
+        self.current.is_some() && (self.app_t.target > 0.5 || self.home_dragging)
+    }
+
     pub fn current_app(&self) -> Option<AppKind> {
         self.current.and_then(|i| self.running.get(i).copied())
     }
@@ -616,7 +622,7 @@ impl App {
     }
 
     fn back(&mut self) {
-        if self.search.open && self.current_app().is_none() {
+        if self.search.open && !self.app_shown() {
             self.search.open = false;
             return;
         }

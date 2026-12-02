@@ -136,7 +136,7 @@ pub fn root(app: &App) -> Element<'_, Message> {
     if app.sheet {
         layers.push(action_sheet(app));
     }
-    if app.search.open && app.current_app().is_none() {
+    if app.search.open && !app.app_shown() {
         layers.push(crate::search::view(app));
     }
     if app.lock_t.v > 0.001 {
@@ -550,7 +550,7 @@ fn dock(app: &App) -> Element<'_, Message> {
 fn home_layer(app: &App) -> Element<'_, Message> {
     // Search covers the home screen; with no backdrop blur in iced, show
     // just the wallpaper behind it.
-    if app.search.open && app.current_app().is_none() {
+    if app.search.open && !app.app_shown() {
         return wallpaper_layer(app, widget::space::horizontal().into());
     }
     let (w, h) = (app.size.width, app.size.height);
