@@ -323,7 +323,7 @@ const CAMERA_ART: &str = concat!(
 );
 
 /// Clock: a bezelled white dial with 60 minute and 12 hour marks, shaded
-/// hands at 10:09 and an orange second hand with a counterweight.
+/// hands showing the current time and an orange second hand with a counterweight.
 fn clock_icon() -> String {
     let mut s = String::from(concat!(
         r##"<defs><radialGradient id="kb" cx=".5" cy=".4" r=".75"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#040405"/></radialGradient>"##,
@@ -363,12 +363,18 @@ fn clock_icon() -> String {
             50.0 + len * a.sin()
         )
     };
-    // 10:09:35, the classic display time.
+    // The current time, as on iOS.
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let (h, m, sec) = (now.hour() % 12, now.minute(), now.second());
+    let sec_deg = sec as f32 * 6.0;
+    let min_deg = (m as f32 + sec as f32 / 60.0) * 6.0;
+    let hour_deg = (h as f32 + m as f32 / 60.0) * 30.0;
     s.push_str(r##"<g filter="url(#hs)">"##);
-    s.push_str(&hand(304.5, 3.0, 18.0, 4.8, "#1c1c1e"));
-    s.push_str(&hand(54.0, 3.0, 28.0, 3.2, "#1c1c1e"));
-    s.push_str(&hand(210.0, 8.0, 31.0, 1.3, "#ff9500"));
-    let a = 210f32.to_radians() - FRAC_PI_2;
+    s.push_str(&hand(hour_deg, 3.0, 18.0, 4.8, "#1c1c1e"));
+    s.push_str(&hand(min_deg, 3.0, 28.0, 3.2, "#1c1c1e"));
+    s.push_str(&hand(sec_deg, 8.0, 31.0, 1.3, "#ff9500"));
+    let a = sec_deg.to_radians() - FRAC_PI_2;
     s.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="2.3" fill="#ff9500"/>"##, 50.0 - 7.0 * a.cos(), 50.0 - 7.0 * a.sin()));
     s.push_str(r##"<circle cx="50" cy="50" r="3.2" fill="#ff9500"/><circle cx="50" cy="50" r="1.2" fill="#fff"/></g>"##);
     s
@@ -417,19 +423,28 @@ fn icon_index(kind: AppKind) -> usize {
     }
 }
 
-/// The Calendar icon shows today's date, so it's rebuilt when the day changes.
-static CALENDAR_ICON: std::sync::Mutex<Option<(chrono::NaiveDate, svg::Handle)>> = std::sync::Mutex::new(None);
+/// Live icons: Calendar shows today's date and Clock the current time, so
+/// they're rebuilt whenever what they show changes (checked on each draw;
+/// the shell redraws every second).
+static LIVE_ICONS: std::sync::Mutex<Vec<(AppKind, String, svg::Handle)>> = std::sync::Mutex::new(Vec::new());
 
 fn icon_handle(kind: AppKind) -> svg::Handle {
-    if kind == AppKind::Calendar {
-        let today = chrono::Local::now().date_naive();
-        let mut cached = CALENDAR_ICON.lock().unwrap_or_else(|e| e.into_inner());
-        if cached.as_ref().map(|(d, _)| *d) != Some(today) {
-            *cached = Some((today, svg::Handle::from_memory(app_icon_svg(kind).into_bytes())));
+    let key = match kind {
+        AppKind::Calendar => chrono::Local::now().format("%F").to_string(),
+        AppKind::Clock => chrono::Local::now().format("%T").to_string(),
+        _ => return APP_ICONS[icon_index(kind)].clone(),
+    };
+    let mut live = LIVE_ICONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, k, h)) = live.iter_mut().find(|(k, ..)| *k == kind) {
+        if *k != key {
+            *k = key;
+            *h = svg::Handle::from_memory(app_icon_svg(kind).into_bytes());
         }
-        return cached.as_ref().map(|(_, h)| h.clone()).unwrap();
+        return h.clone();
     }
-    APP_ICONS[icon_index(kind)].clone()
+    let h = svg::Handle::from_memory(app_icon_svg(kind).into_bytes());
+    live.push((kind, key, h.clone()));
+    h
 }
 
 pub fn app_icon<'a, M: 'a>(kind: AppKind, size: f32) -> Element<'a, M> {
