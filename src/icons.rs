@@ -159,15 +159,23 @@ fn compass() -> String {
     s
 }
 
+/// A soft drop shadow for icon artwork (blurred alpha, offset down).
+macro_rules! shadow_filter {
+    ($id:literal, $blur:literal, $dy:literal, $alpha:literal) => {
+        concat!(
+            r#"<filter id=""#, $id, r#"" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur in="SourceAlpha" stdDeviation=""#, $blur,
+            r#""/><feOffset dy=""#, $dy, r#""/><feComponentTransfer><feFuncA type="linear" slope=""#, $alpha,
+            r#""/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>"#
+        )
+    };
+}
+
 fn glyph_for(kind: AppKind) -> String {
     match kind {
         AppKind::Files => r##"<path d="M20 34a7 7 0 0 1 7-7h16l7 7h23a7 7 0 0 1 7 7v27a7 7 0 0 1-7 7H27a7 7 0 0 1-7-7z" fill="#fff"/><path d="M20 42h60" stroke="#5ac8fa" stroke-width="2" opacity=".6"/>"##.into(),
         AppKind::Terminal => r##"<path d="M27 37l14 12-14 12" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="47" y="58" width="26" height="7" rx="3.5" fill="#30d158"/>"##.into(),
         AppKind::Photos => PHOTOS_ART.into(),
-        AppKind::Settings => format!(
-            r##"<path d="{}" fill="#3a3a3c" fill-rule="evenodd"/><circle cx="50" cy="50" r="20" fill="none" stroke="#636366" stroke-width="3"/>"##,
-            gear(50.0, 50.0, 14, 36.0, 30.0, 11.0)
-        ),
+        AppKind::Settings => settings_icon(),
         AppKind::TouchLab => r##"<circle cx="50" cy="50" r="11" fill="#fff"/><circle cx="50" cy="50" r="22" fill="none" stroke="#fff" stroke-width="4" opacity=".75"/><circle cx="50" cy="50" r="33" fill="none" stroke="#fff" stroke-width="3" opacity=".4"/>"##.into(),
         AppKind::Calculator => r##"<circle cx="35" cy="35" r="12" fill="#a5a5a5"/><circle cx="65" cy="35" r="12" fill="#ff9f0a"/><circle cx="35" cy="65" r="12" fill="#505050"/><circle cx="65" cy="65" r="12" fill="#ff9f0a"/><path d="M29 35h12M65 29v12M59 35h12M59 62h12M59 68h12M30 65h10" stroke="#fff" stroke-width="3" stroke-linecap="round"/>"##.into(),
         AppKind::Clock => clock_icon(),
@@ -183,30 +191,55 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Phone => format!(r##"<g transform="translate(13 13) scale(3.1)">{}</g>"##, crate::pim_view::HANDSET.replace("COLOR", "#fff")),
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
         AppKind::Contacts => CONTACTS_ART.into(),
-        AppKind::Calendar => {
-            // A page with a red header and a month of dots, today in red.
-            let mut s = String::from(r##"<rect x="21" y="22" width="58" height="56" rx="9" fill="#fff" stroke="#d1d1d6" stroke-width="2"/><path d="M21 31a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v7H21z" fill="#ff3b30"/>"##);
-            for r in 0..4 {
-                for c in 0..5 {
-                    let (x, y) = (31.0 + c as f32 * 9.5, 47.0 + r as f32 * 8.5);
-                    let fill = if (r, c) == (2, 3) { "#ff3b30" } else { "#8e8e93" };
-                    s.push_str(&format!(r##"<circle cx="{x}" cy="{y}" r="2.6" fill="{fill}"/>"##));
-                }
-            }
-            s
-        }
+        AppKind::Calendar => calendar_icon(),
     }
 }
 
-/// A soft drop shadow for icon artwork (blurred alpha, offset down).
-macro_rules! shadow_filter {
-    ($id:literal, $blur:literal, $dy:literal, $alpha:literal) => {
+/// Calendar, after the iOS icon: today's weekday in red over the day of
+/// the month in large dark figures, on white.
+fn calendar_icon() -> String {
+    let today = chrono::Local::now();
+    format!(
         concat!(
-            r#"<filter id=""#, $id, r#"" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur in="SourceAlpha" stdDeviation=""#, $blur,
-            r#""/><feOffset dy=""#, $dy, r#""/><feComponentTransfer><feFuncA type="linear" slope=""#, $alpha,
-            r#""/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>"#
-        )
-    };
+            r##"<g font-family="SF Pro Display, SF Pro Text, Helvetica Neue, Helvetica, Inter, Open Sans, Fira Sans, Arial, sans-serif" text-anchor="middle">"##,
+            r##"<text x="50" y="31" font-size="20" font-weight="500" fill="#ff3b30">{}</text>"##,
+            r##"<text x="50" y="84" font-size="58" font-weight="300" fill="#1c1c1e" letter-spacing="-2">{}</text></g>"##,
+        ),
+        today.format("%a"),
+        today.format("%-d")
+    )
+}
+
+/// Settings, after the iOS icon: a fine-toothed silver gear ring around a
+/// dark gap, a grey inner gear, and a three-spoke hub, on a grey tile.
+fn settings_icon() -> String {
+    let mut s = String::from(concat!(
+        r##"<defs><linearGradient id="tb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a7a7ad"/><stop offset="1" stop-color="#6e6e74"/></linearGradient>"##,
+        r##"<linearGradient id="tr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbfd"/><stop offset="1" stop-color="#c2c2c8"/></linearGradient>"##,
+        r##"<linearGradient id="ti" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9b9bf"/><stop offset="1" stop-color="#85858b"/></linearGradient>"##,
+        r##"<radialGradient id="tc" cx=".5" cy=".4" r=".7"><stop offset="0" stop-color="#8a8a90"/><stop offset="1" stop-color="#5c5c62"/></radialGradient>"##,
+    ));
+    s.push_str(shadow_filter!("ts", "1.6", "1.4", ".35"));
+    s.push_str(r##"</defs><rect width="100" height="100" fill="url(#tb)"/>"##);
+    // Dark well behind both gears.
+    s.push_str(r##"<circle cx="50" cy="50" r="35" fill="#2c2c30"/>"##);
+    s.push_str(&format!(r##"<path d="{}" fill="url(#tr)" fill-rule="evenodd" filter="url(#ts)"/>"##, gear(50.0, 50.0, 40, 42.0, 38.0, 34.0)));
+    s.push_str(&format!(r##"<path d="{}" fill="url(#ti)" fill-rule="evenodd"/>"##, gear(50.0, 50.0, 28, 30.5, 27.5, 22.5)));
+    s.push_str(r##"<circle cx="50" cy="50" r="22.5" fill="url(#tc)"/><circle cx="50" cy="50" r="22.5" fill="none" stroke="#d8d8dd" stroke-width="1" opacity=".6"/>"##);
+    // Three tapered spokes, 120° apart, and the hub.
+    s.push_str(r##"<g fill="#ececf0" filter="url(#ts)">"##);
+    for deg in [180f32, 60.0, 300.0] {
+        let a = deg.to_radians();
+        let (c, n) = ((a.cos(), a.sin()), (-a.sin(), a.cos()));
+        let pt = |r: f32, w: f32| (50.0 + r * c.0 + w * n.0, 50.0 + r * c.1 + w * n.1);
+        let (p1, p2, p3, p4) = (pt(0.0, 2.8), pt(22.0, 1.6), pt(22.0, -1.6), pt(0.0, -2.8));
+        s.push_str(&format!(
+            r##"<path d="M{:.2} {:.2}L{:.2} {:.2}L{:.2} {:.2}L{:.2} {:.2}z"/>"##,
+            p1.0, p1.1, p2.0, p2.1, p3.0, p3.1, p4.0, p4.1
+        ));
+    }
+    s.push_str(r##"<circle cx="50" cy="50" r="5.5"/></g><circle cx="50" cy="50" r="2" fill="#6e6e74"/>"##);
+    s
 }
 
 /// Photos: two tilted prints on a sunset background; the front one is a
@@ -384,8 +417,23 @@ fn icon_index(kind: AppKind) -> usize {
     }
 }
 
+/// The Calendar icon shows today's date, so it's rebuilt when the day changes.
+static CALENDAR_ICON: std::sync::Mutex<Option<(chrono::NaiveDate, svg::Handle)>> = std::sync::Mutex::new(None);
+
+fn icon_handle(kind: AppKind) -> svg::Handle {
+    if kind == AppKind::Calendar {
+        let today = chrono::Local::now().date_naive();
+        let mut cached = CALENDAR_ICON.lock().unwrap_or_else(|e| e.into_inner());
+        if cached.as_ref().map(|(d, _)| *d) != Some(today) {
+            *cached = Some((today, svg::Handle::from_memory(app_icon_svg(kind).into_bytes())));
+        }
+        return cached.as_ref().map(|(_, h)| h.clone()).unwrap();
+    }
+    APP_ICONS[icon_index(kind)].clone()
+}
+
 pub fn app_icon<'a, M: 'a>(kind: AppKind, size: f32) -> Element<'a, M> {
-    svg(APP_ICONS[icon_index(kind)].clone())
+    svg(icon_handle(kind))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .into()
@@ -424,7 +472,7 @@ pub fn analog_clock(h: u32, m: u32, sec: u32) -> svg::Handle {
 }
 
 pub fn app_icon_faded<'a, M: 'a>(kind: AppKind, size: f32, opacity: f32) -> Element<'a, M> {
-    svg(APP_ICONS[icon_index(kind)].clone())
+    svg(icon_handle(kind))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .opacity(opacity.clamp(0.0, 1.0))
