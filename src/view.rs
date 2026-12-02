@@ -139,6 +139,11 @@ pub fn root(app: &App) -> Element<'_, Message> {
     if app.search.open && !app.app_shown() {
         layers.push(crate::search::view(app));
     }
+    if app.panel_t.v < 0.5 && app.lock_t.v < 0.5 {
+        if let Some(b) = banner(app) {
+            layers.push(b);
+        }
+    }
     if app.lock_t.v > 0.001 {
         layers.push(lock_layer(app));
     }
@@ -225,20 +230,48 @@ pub fn app_tile<'a>(kind: AppKind, size: f32) -> Element<'a, Message> {
 }
 
 /// Icon + label button used on the home screen, App Library and desktop.
-pub fn launcher<'a>(kind: AppKind, label: bool) -> Element<'a, Message> {
-    launcher_sized(kind, label, ICON)
+pub fn launcher<'a>(app: &App, kind: AppKind, label: bool) -> Element<'a, Message> {
+    launcher_sized(kind, label, ICON, app.badge(kind))
 }
 
-fn launcher_sized<'a>(kind: AppKind, label: bool, size: f32) -> Element<'a, Message> {
-    let mut col = column![app_tile(kind, size)].spacing(6).align_x(Alignment::Center);
-    if label {
-        col = col.push(t(kind.name(), 12.0, Weight::Normal, WHITE));
+/// The red count in an icon's top-right corner, as on iOS. `tile` is the
+/// tappable icon; the badge overhangs its corner. Buttons and stacks clip
+/// to their bounds, so the badge sits outside the button in a larger stack
+/// that's shifted back up, keeping the icon's layout size unchanged.
+fn with_badge<'a>(tile: Element<'a, Message>, size: f32, count: u32) -> Element<'a, Message> {
+    if count == 0 {
+        return tile;
     }
-    button::custom(col)
-        .class(theme::Button::Transparent)
-        .padding(0)
-        .on_press(Message::Launch(kind))
+    let label = if count > 99 { "99+".to_string() } else { count.to_string() };
+    let h = (size * 0.38).clamp(16.0, 24.0);
+    let w = h.max(h * 0.42 * label.len() as f32 + h * 0.45);
+    let dot = container(t(label, h * 0.62, Weight::Semibold, WHITE))
+        .center_x(Length::Fixed(w))
+        .center_y(Length::Fixed(h))
+        .class(fill(hex(0xff3b30), h / 2.0));
+    let (over_x, over_y) = (w * 0.4, h * 0.4);
+    let inner = Size::new(size + over_x, size + over_y);
+    let layers = stack![
+        container(tile).padding([over_y, 0.0, 0.0, 0.0]),
+        container(dot).width(Length::Fixed(inner.width)).align_x(Alignment::End),
+    ];
+    transform(layers)
+        .size(Length::Fixed(size), Length::Fixed(size))
+        .inner(inner)
+        .offset(0.0, -over_y)
+        .overflow()
         .into()
+}
+
+fn launcher_sized<'a>(kind: AppKind, label: bool, size: f32, badge: u32) -> Element<'a, Message> {
+    let tap = |content: Element<'a, Message>| -> Element<'a, Message> {
+        button::custom(content).class(theme::Button::Transparent).padding(0).on_press(Message::Launch(kind)).into()
+    };
+    let mut col = column![with_badge(tap(app_tile(kind, size)), size, badge)].spacing(6).align_x(Alignment::Center);
+    if label {
+        col = col.push(tap(t(kind.name(), 12.0, Weight::Normal, WHITE)));
+    }
+    col.into()
 }
 
 struct Geo {
@@ -404,7 +437,7 @@ fn page_home(app: &App) -> Element<'_, Message> {
     let rows = home.len().div_ceil(4).max(1);
     let apps = home.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
         c.push(chunk.iter().fold(row![], |r, k| {
-            r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+            r.push(container(launcher(app, *k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
         }))
     });
     let apps_h = rows as f32 * APP_ROW_H + (rows - 1) as f32 * APP_ROW_SP;
@@ -427,7 +460,7 @@ fn page_apps<'a>(app: &'a App, apps: &'a [AppKind]) -> Element<'a, Message> {
     let cell = ICON + g.sp;
     let grid = apps.chunks(4).fold(column![].spacing(APP_ROW_SP), |c, chunk| {
         c.push(chunk.iter().fold(row![], |r, k| {
-            r.push(container(launcher(*k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
+            r.push(container(launcher(app, *k, true)).center_x(Length::Fixed(cell)).height(Length::Fixed(APP_ROW_H)))
         }))
     });
     container(grid)
@@ -446,7 +479,7 @@ fn page_library(app: &App) -> Element<'_, Message> {
         for pair in kinds.chunks(2) {
             let mut r = row![].spacing(14);
             for k in pair {
-                r = r.push(launcher_sized(*k, false, mini));
+                r = r.push(launcher_sized(*k, false, mini, 0));
             }
             grid = grid.push(r);
         }
@@ -535,7 +568,7 @@ fn dock(app: &App) -> Element<'_, Message> {
     let cell = ICON + g.dock_sp;
     let r = AppKind::DOCK
         .iter()
-        .fold(row![], |r, k| r.push(container(launcher(*k, false)).center_x(Length::Fixed(cell))));
+        .fold(row![], |r, k| r.push(container(launcher(app, *k, false)).center_x(Length::Fixed(cell))));
     container(
         container(r)
             .padding([0.0, 15.0 - g.dock_sp / 2.0])
@@ -684,17 +717,24 @@ fn switcher_layer(app: &App) -> Element<'_, Message> {
 // ---------------------------------------------------------------------------
 // Notifications
 
-fn notification_card<'a>(app: &'a App, title: &'a str, body: &'a str, light: bool) -> Element<'a, Message> {
-    let p = Palette::new(!light);
+fn notification_card<'a>(app: &'a App, n: &'a crate::notify::Note, light: bool) -> Element<'a, Message> {
+    card_with(app, n, light, if light { 0.78 } else { 0.62 })
+}
+
+/// `opacity`: banners float over app content, so they're nearly solid.
+fn card_with<'a>(app: &'a App, n: &'a crate::notify::Note, light: bool, opacity: f32) -> Element<'a, Message> {
     let (fg, sub) = if light { (hex(0x000000), alpha(hex(0x3c3c43), 0.7)) } else { (WHITE, alpha(WHITE, 0.7)) };
-    let kind = if title.starts_with("Terminal") { AppKind::Terminal } else { AppKind::Settings };
-    let _ = (app, p);
-    container(
+    let bg = if light { Color::from_rgba(0.98, 0.98, 0.99, opacity) } else { Color::from_rgba(0.12, 0.12, 0.14, opacity) };
+    let card = container(
         row![
-            app_tile(kind, 38.0),
+            app_tile(n.app, 38.0),
             column![
-                row![t(title, 15.0, Weight::Semibold, fg), widget::space::horizontal(), t("now", 13.0, Weight::Normal, sub)],
-                t(body, 15.0, Weight::Normal, fg),
+                row![
+                    t(n.title.as_str(), 15.0, Weight::Semibold, fg),
+                    widget::space::horizontal(),
+                    t(crate::notify::when(n.at, app.now), 13.0, Weight::Normal, sub)
+                ],
+                t(n.body.as_str(), 15.0, Weight::Normal, fg),
             ]
             .spacing(2),
         ]
@@ -702,13 +742,23 @@ fn notification_card<'a>(app: &'a App, title: &'a str, body: &'a str, light: boo
         .align_y(Alignment::Center),
     )
     .padding(14)
-    .width(Length::Fill)
-    .class(theme::Container::custom(move |_| container::Style {
-        background: Some(if light { Color::from_rgba(1.0, 1.0, 1.0, 0.72) } else { Color::from_rgba(0.12, 0.12, 0.14, 0.55) }.into()),
-        border: Border { radius: 22.0.into(), ..Default::default() },
-        ..Default::default()
-    }))
-    .into()
+    .width(Length::Fill);
+    ios::flat(card, bg, alpha(bg, 0.9), 22.0, Message::OpenNote(n.id)).width(Length::Fill).into()
+}
+
+/// A notification that just arrived, at the top of the screen.
+fn banner(app: &App) -> Option<Element<'_, Message>> {
+    let (id, since) = app.alerts.banner?;
+    let n = app.alerts.list.iter().find(|n| n.id == id)?;
+    // Slide in, hold, slide out.
+    let e = since.elapsed().as_secs_f32();
+    let k = (e / 0.25).min(1.0).min(((crate::notify::BANNER_SECS - e) / 0.3).max(0.0));
+    if k <= 0.0 {
+        return None;
+    }
+    let y = -170.0 * (1.0 - k);
+    let card = container(container(card_with(app, n, !app.dark, 0.97)).class(ios::shadow(22.0, 0.22, 18.0))).padding([50, 10, 0, 10]).width(Length::Fill);
+    Some(transform(card).offset(0.0, y).into())
 }
 
 fn round_button<'a>(glyph: &'a str, on: bool, msg: Message) -> Element<'a, Message> {
@@ -726,8 +776,8 @@ fn round_button<'a>(glyph: &'a str, on: bool, msg: Message) -> Element<'a, Messa
 pub fn lock_layer(app: &App) -> Element<'_, Message> {
     let h = app.size.height;
     let mut notes = column![].spacing(8);
-    for (title, body) in app.notifications.iter().take(3) {
-        notes = notes.push(notification_card(app, title, body, !app.dark));
+    for n in app.alerts.list.iter().take(3) {
+        notes = notes.push(notification_card(app, n, !app.dark));
     }
     let content = column![
         status_bar_with(app, WHITE, t("COSMIC", 15.0, Weight::Semibold, WHITE)),
@@ -760,11 +810,11 @@ fn notification_center(app: &App) -> Element<'_, Message> {
     let h = app.size.height;
     let tv = app.panel_t.v;
     let mut notes = column![].spacing(8);
-    if app.notifications.is_empty() {
+    if app.alerts.list.is_empty() {
         notes = notes.push(container(t("No Older Notifications", 15.0, Weight::Normal, alpha(WHITE, 0.7))).center_x(Length::Fill));
     }
-    for (title, body) in &app.notifications {
-        notes = notes.push(notification_card(app, title, body, !app.dark));
+    for n in &app.alerts.list {
+        notes = notes.push(notification_card(app, n, !app.dark));
     }
     let content = column![
         status_bar(app, WHITE),

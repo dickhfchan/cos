@@ -186,12 +186,12 @@ fn rows<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     col.into()
 }
 
-fn app_grid<'a>(apps: &[AppKind]) -> Element<'a, Message> {
+fn app_grid<'a>(app: &App, apps: &[AppKind]) -> Element<'a, Message> {
     let mut grid = column![].spacing(14);
     for chunk in apps.chunks(4) {
         let mut r = row![];
         for k in chunk {
-            r = r.push(container(crate::view::launcher(*k, true)).center_x(Length::FillPortion(1)));
+            r = r.push(container(crate::view::launcher(app, *k, true)).center_x(Length::FillPortion(1)));
         }
         for _ in chunk.len()..4 {
             r = r.push(widget::space::horizontal().width(Length::FillPortion(1)));
@@ -231,11 +231,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             }
         }
         recent.truncate(8);
-        body = body.push(section("Suggestions", app_grid(&recent)));
+        body = body.push(section("Suggestions", app_grid(app, &recent)));
     } else {
         let r = results(app, q);
         if !r.apps.is_empty() {
-            body = body.push(section("Apps", app_grid(&r.apps)));
+            body = body.push(section("Apps", app_grid(app, &r.apps)));
         }
         if !r.contacts.is_empty() {
             let items = r

@@ -160,6 +160,7 @@ pub enum Message {
     Volume(f32),
     Accent(usize),
     ClearNotifications,
+    OpenNote(u64),
     DismissSheet,
     NextWallpaper,
     // Built-in apps
@@ -227,7 +228,7 @@ pub struct App {
     pub brightness: f32,
     pub volume: f32,
     pub wallpaper: usize,
-    pub notifications: Vec<(String, String)>,
+    pub alerts: crate::notify::NotifyState,
 
     // Display / layout.
     pub layout_pref: LayoutPref,
@@ -532,10 +533,8 @@ impl App {
     }
 
     pub fn notify(&mut self, title: &str, body: &str) {
-        if !self.dnd {
-            self.notifications.insert(0, (title.into(), body.into()));
-            self.notifications.truncate(6);
-        }
+        // Shell notifications (welcome, displays) come from Settings.
+        self.notify_from(AppKind::Settings, title, body);
     }
 
     // --- navigation -------------------------------------------------------
@@ -1008,7 +1007,7 @@ impl cosmic::Application for App {
             brightness: 1.0,
             volume: 0.6,
             wallpaper: crate::settings::load_wallpaper(),
-            notifications: Vec::new(),
+            alerts: crate::notify::NotifyState::new(),
             layout_pref: LayoutPref::Auto,
             monitor: None,
             home_monitor: None,
@@ -1082,6 +1081,7 @@ impl cosmic::Application for App {
             || self.store_animating()
             || self.camera_animating()
             || self.camera_wants_start()
+            || self.alerts.banner.is_some()
         {
             subs.push(cosmic::iced::window::frames().map(|(_, t)| Message::Frame(t)));
         }
@@ -1108,6 +1108,9 @@ impl App {
         match message {
             Message::Gesture(g) => return self.on_gesture(g),
             Message::Frame(t) => {
+                if self.alerts.banner.is_some_and(|(_, at)| at.elapsed().as_secs_f32() > crate::notify::BANNER_SECS) {
+                    self.alerts.banner = None;
+                }
                 let dt = self
                     .last_frame
                     .map(|l| t.duration_since(l).as_secs_f32())
@@ -1142,6 +1145,7 @@ impl App {
             }
             Message::Tick => {
                 self.now = chrono::Local::now();
+                self.notify_tick();
                 if chrono::Timelike::second(&self.now) == 0 {
                     self.settings.refresh_battery();
                 }
@@ -1261,7 +1265,11 @@ impl App {
                 self.accent = i;
                 return self.apply_theme();
             }
-            Message::ClearNotifications => self.notifications.clear(),
+            Message::ClearNotifications => {
+                self.alerts.list.clear();
+                self.alerts.banner = None;
+            }
+            Message::OpenNote(id) => return self.open_note(id),
             Message::DismissSheet => self.sheet = false,
             Message::NextWallpaper => {
                 self.wallpaper = (self.wallpaper + 1) % crate::view::WALLPAPERS.len();
@@ -1277,7 +1285,7 @@ impl App {
             Message::TermSubmit => {
                 let now = self.now;
                 if let Some(note) = self.apps.term_submit(now) {
-                    self.notify("Terminal", &note);
+                    self.notify_from(AppKind::Terminal, "Terminal", &note);
                 }
             }
             Message::Calc(k) => self.apps.calc(k),

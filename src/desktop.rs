@@ -211,7 +211,7 @@ fn workspace_layer(app: &App) -> Element<'_, Message> {
 }
 
 fn launcher_layer(app: &App) -> Element<'_, Message> {
-    let grid: Vec<Element<'_, Message>> = app.all_apps().into_iter().map(|k| launcher(k, true)).collect();
+    let grid: Vec<Element<'_, Message>> = app.all_apps().into_iter().map(|k| launcher(app, k, true)).collect();
     let content = column![
         text::title2("Applications").class(theme::Text::Color(WHITE)),
         container(widget::flex_row(grid)).max_width(640.0),
@@ -235,9 +235,9 @@ fn launcher_layer(app: &App) -> Element<'_, Message> {
 fn qs_popover(app: &App) -> Element<'_, Message> {
     let fg = on_bg(app);
     let mut notes = column![].spacing(6);
-    for (title, body) in app.notifications.iter().take(3) {
+    for n in app.alerts.list.iter().take(3) {
         notes = notes.push(
-            container(column![text::heading(title.as_str()), text::caption(body.as_str())].spacing(2))
+            container(column![text::heading(n.title.as_str()), text::caption(n.body.as_str())].spacing(2))
                 .padding(10)
                 .width(Length::Fill)
                 .class(theme::Container::Card),

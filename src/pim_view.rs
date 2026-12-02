@@ -541,8 +541,15 @@ pub fn messages(app: &App) -> Element<'_, Message> {
             if last.body.chars().count() > 80 {
                 preview.push('…');
             }
+            // iOS: a blue dot left of unread conversations.
+            let unread = app.unread_in(&number) > 0;
+            let dot = container(widget::space::horizontal())
+                .width(Length::Fixed(10.0))
+                .height(Length::Fixed(10.0))
+                .class(ios::solid(if unread { p.blue } else { Color::TRANSPARENT }, 5.0));
             let r = ios::flat(
                 row![
+                    dot,
                     avatar(initials_for(app, &number), 50.0),
                     column![
                         row![
@@ -557,9 +564,9 @@ pub fn messages(app: &App) -> Element<'_, Message> {
                     .spacing(2)
                     .width(Length::Fill),
                 ]
-                .spacing(12)
+                .spacing(10)
                 .align_y(Alignment::Center)
-                .padding([10, 16]),
+                .padding([10, 16, 10, 6]),
                 Color::TRANSPARENT,
                 p.cell_pressed,
                 0.0,

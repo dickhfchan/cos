@@ -127,6 +127,20 @@ the home screen.
 With more apps than fit under the widgets, the home screen gains a second
 page of icons before the App Library.
 
+## Notifications and badges
+
+Notifications belong to an app and show their age ("now", "5m ago"). A
+banner slides in when one arrives (not under Do Not Disturb, which still
+keeps it in Notification Centre); they collect in Notification Centre and
+on the lock screen, and tapping one opens its app. Calendar events notify
+when they start (all-day events at 9:00) and reminders due today notify at
+9:00; sent ones are remembered in `~/.config/cos-mobile/notified`.
+
+App icons carry iOS-style red badges: Phone counts missed calls not yet
+seen in Recents, Messages counts unread messages (unread conversations
+also get a blue dot) and Reminders counts what's due today or overdue.
+What you've seen is kept in `~/.config/cos-mobile/seen`.
+
 ## Settings
 
 Laid out like iOS 26 Settings: a profile card, grouped rows showing their
@@ -212,6 +226,7 @@ natively with per-finger ids.
 | `src/camera.rs` | Camera: capture thread, viewfinder crop, PNG writer, views |
 | `src/notes.rs` | Notes: storage and editor |
 | `src/reminders.rs` | Reminders: storage and checklist |
+| `src/notify.rs` | Notifications (app, time, banner, tap to open), event and reminder alerts, icon badges |
 | `src/settings.rs` | Settings: root list, subpages, settings search, battery and storage readouts |
 | `src/search.rs` | Home screen Search: matching apps, contacts, notes, reminders and a web search |
 | `src/store.rs` | The App Store: catalog, install/remove (saved to `~/.config/cos-mobile/apps`), Today / Apps / Search / app pages |
