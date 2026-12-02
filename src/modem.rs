@@ -345,7 +345,7 @@ mod mm {
             om.get_managed_objects()?;
         let mut modems: Vec<OwnedObjectPath> =
             objects.into_iter().filter(|(_, ifaces)| ifaces.keys().any(|i| i.as_str() == MODEM)).map(|(p, _)| p).collect();
-        modems.sort();
+        modems.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         Ok(modems.into_iter().next())
     }
 
@@ -594,7 +594,7 @@ mod sim_tests {
 
     fn next(rx: &mut cosmic::iced::futures::channel::mpsc::UnboundedReceiver<Event>) -> Event {
         for _ in 0..100 {
-            if let Ok(Some(e)) = rx.try_next() {
+            if let Ok(e) = rx.try_recv() {
                 return e;
             }
             std::thread::sleep(Duration::from_millis(50));
