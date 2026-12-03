@@ -224,6 +224,119 @@ impl<'a, Message: 'a> From<Transform<'a, Message>> for Element<'a, Message> {
 }
 
 // ---------------------------------------------------------------------------
+// Probe
+
+/// Draws its child unchanged and records where it was drawn (window
+/// coordinates) under `key`, so the shell can hit-test things like
+/// notification cards for swipe gestures.
+pub struct Probe<'a, Message> {
+    content: Element<'a, Message>,
+    sink: &'a std::cell::RefCell<Vec<(u64, Rectangle)>>,
+    key: u64,
+}
+
+pub fn probe<'a, Message>(
+    content: impl Into<Element<'a, Message>>,
+    sink: &'a std::cell::RefCell<Vec<(u64, Rectangle)>>,
+    key: u64,
+) -> Probe<'a, Message> {
+    Probe { content: content.into(), sink, key }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Probe<'_, Message> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+    fn diff(&mut self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
+        let size = child.size();
+        layout::Node::with_children(size, vec![child])
+    }
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout.children().next().unwrap(), renderer, op);
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if let Ok(mut v) = self.sink.try_borrow_mut() {
+            match v.iter_mut().find(|(k, _)| *k == self.key) {
+                Some(e) => e.1 = bounds,
+                None => v.push((self.key, bounds)),
+            }
+        }
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+        );
+    }
+}
+
+impl<'a, Message: 'a> From<Probe<'a, Message>> for Element<'a, Message> {
+    fn from(w: Probe<'a, Message>) -> Self {
+        Element::new(w)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Sketch (Touch Lab)
 
 pub struct Stroke {

@@ -42,6 +42,22 @@ pub struct NotifyState {
     pub calls_seen: i64,
     /// Per conversation (normalized number): when it was last read.
     pub read: HashMap<String, i64>,
+    /// Where each card was last drawn, keyed by `card_key` (for swiping).
+    pub rects: std::cell::RefCell<Vec<(u64, cosmic::iced::Rectangle)>>,
+    /// The card being swiped away: its id and horizontal offset.
+    pub swipe: Option<(u64, f32)>,
+}
+
+/// Where a card is shown: the lock screen or Notification Centre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Lock = 0,
+    Centre = 1,
+}
+
+/// The key a card's position is recorded under.
+pub fn card_key(place: Place, id: u64) -> u64 {
+    ((place as u64) << 48) | id
 }
 
 fn path(name: &str) -> Option<std::path::PathBuf> {
@@ -72,7 +88,7 @@ impl NotifyState {
                 _ => {}
             }
         }
-        Self { list: Vec::new(), next_id: 1, banner: None, sent, calls_seen, read }
+        Self { list: Vec::new(), next_id: 1, banner: None, sent, calls_seen, read, rects: Default::default(), swipe: None }
     }
 
     fn save_seen(&self) {
@@ -133,6 +149,42 @@ impl App {
         }
         self.panel_t.to(0.0);
         self.update_launch(note.app)
+    }
+
+    /// The card at `p` (window coordinates) in `place`.
+    pub fn note_at(&self, place: Place, p: crate::gesture::Pt) -> Option<u64> {
+        let rects = self.alerts.rects.borrow();
+        self.alerts.list.iter().map(|n| n.id).find(|id| {
+            rects.iter().any(|(k, r)| *k == card_key(place, *id) && r.contains(cosmic::iced::Point::new(p.x, p.y)))
+        })
+    }
+
+    /// Swiping a notification sideways: it follows the finger, and is
+    /// dismissed if it goes far enough (or fast enough); otherwise it
+    /// springs back. Returns false if this pan isn't a card swipe.
+    pub fn swipe_note(&mut self, place: Place, phase: crate::gesture::Phase, start: crate::gesture::Pt, t: crate::gesture::Pt, v: crate::gesture::Pt) -> bool {
+        use crate::gesture::Phase;
+        let id = match self.alerts.swipe {
+            Some((id, _)) => id,
+            None if phase == Phase::Began && t.x.abs() > t.y.abs() => match self.note_at(place, start) {
+                Some(id) => id,
+                None => return false,
+            },
+            None => return false,
+        };
+        if phase.is_final() {
+            self.alerts.swipe = None;
+            let far = t.x.abs() > self.size.width * 0.35 || (v.x.abs() > 800.0 && v.x.signum() == t.x.signum());
+            if phase == Phase::Ended && far {
+                self.alerts.list.retain(|n| n.id != id);
+                if self.alerts.banner.is_some_and(|(b, _)| b == id) {
+                    self.alerts.banner = None;
+                }
+            }
+        } else {
+            self.alerts.swipe = Some((id, t.x));
+        }
+        true
     }
 
     /// Called every second: posts due notifications, expires the banner and
