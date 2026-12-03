@@ -837,8 +837,24 @@ fn switcher_layer(app: &App) -> Element<'_, Message> {
 // ---------------------------------------------------------------------------
 // Notifications
 
-fn notification_card<'a>(app: &'a App, n: &'a crate::notify::Note, light: bool) -> Element<'a, Message> {
-    card_with(app, n, light, if light { 0.78 } else { 0.62 })
+/// A card on the lock screen or in Notification Centre: it can be swiped
+/// sideways to dismiss it.
+fn notification_card<'a>(app: &'a App, n: &'a crate::notify::Note, light: bool, place: crate::notify::Place) -> Element<'a, Message> {
+    let card = card_with(app, n, light, if light { 0.78 } else { 0.62 });
+    let key = crate::notify::card_key(place, n.id);
+    // While swiped, it slides with the finger (at the size it was drawn).
+    let swiped = app.alerts.swipe.filter(|(id, _)| *id == n.id).map(|(_, dx)| dx);
+    let rect = app.alerts.rects.borrow().iter().find(|(k, _)| *k == key).map(|(_, r)| *r);
+    let card = match (swiped, rect) {
+        (Some(dx), Some(r)) => transform(card)
+            .size(Length::Fill, Length::Fixed(r.height))
+            .inner(Size::new(r.width, r.height))
+            .offset(dx, 0.0)
+            .overflow()
+            .into(),
+        _ => card,
+    };
+    crate::widgets::probe(card, &app.alerts.rects, key).into()
 }
 
 /// `opacity`: banners float over app content, so they're nearly solid.
@@ -897,7 +913,7 @@ pub fn lock_layer(app: &App) -> Element<'_, Message> {
     let h = app.size.height;
     let mut notes = column![].spacing(8);
     for n in app.alerts.list.iter().take(3) {
-        notes = notes.push(notification_card(app, n, !app.dark));
+        notes = notes.push(notification_card(app, n, !app.dark, crate::notify::Place::Lock));
     }
     let content = column![
         status_bar_with(app, WHITE, t("COSMIC", 15.0, Weight::Semibold, WHITE)),
@@ -934,7 +950,7 @@ fn notification_center(app: &App) -> Element<'_, Message> {
         notes = notes.push(container(t("No Older Notifications", 15.0, Weight::Normal, alpha(WHITE, 0.7))).center_x(Length::Fill));
     }
     for n in &app.alerts.list {
-        notes = notes.push(notification_card(app, n, !app.dark));
+        notes = notes.push(notification_card(app, n, !app.dark, crate::notify::Place::Centre));
     }
     let content = column![
         status_bar(app, WHITE),

@@ -747,6 +747,21 @@ impl App {
             }
             return Task::none();
         }
+        // Swiping a notification card sideways dismisses it.
+        if let Gesture::Pan { fingers: 1, phase, start, translation, velocity } = g {
+            let place = match mode {
+                Mode::Lock => Some(crate::notify::Place::Lock),
+                Mode::Panel if self.panel_kind == PanelKind::Notifications && !self.panel_dragging => {
+                    Some(crate::notify::Place::Centre)
+                }
+                _ => None,
+            };
+            if let Some(place) = place {
+                if self.swipe_note(place, phase, start, translation, velocity) {
+                    return Task::none();
+                }
+            }
+        }
         match (mode, g) {
             // Lock screen: swipe up anywhere.
             (
