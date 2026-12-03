@@ -8,14 +8,18 @@
 # Needs Docker that can run arm64 containers: an arm64 Mac with
 # `colima start --arch aarch64` (or Docker Desktop), an arm64 Linux box, or
 # x86 Linux with qemu-user binfmt (slow). The Cargo cache and target dir are
-# kept in the volumes cos-cargo and cos-target, so rebuilds are quick.
+# kept in the volumes cos-cargo and cos-target-<release>, so rebuilds are quick.
 # The Browser (Servo) is left out: it's a much bigger build.
+#
+# ALPINE picks the Alpine release to build against; it should match the
+# postmarketOS release on the phone (v26.06 is Alpine 3.24; edge is edge).
 set -eu
+alpine=${ALPINE:-3.24}
 cd "$(dirname "$0")/.."
 name=cos-pmos-build
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --name "$name" --platform linux/arm64 \
-    -v cos-target:/target -v cos-cargo:/root/.cargo alpine:edge sleep 7200 >/dev/null
+    -v "cos-target-$alpine":/target -v cos-cargo:/root/.cargo "alpine:$alpine" sleep 7200 >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1' EXIT
 docker exec "$name" apk add -q rust cargo pkgconf build-base clang-dev linux-headers \
     wayland-dev libxkbcommon-dev fontconfig-dev freetype-dev alsa-lib-dev mesa-dev \

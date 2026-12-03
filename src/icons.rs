@@ -200,6 +200,8 @@ fn glyph_for(kind: AppKind) -> String {
         AppKind::Messages => format!(r##"<g transform="translate(12 10) scale(3.2)">{}</g>"##, crate::pim_view::BUBBLE.replace("COLOR", "#fff")),
         AppKind::Contacts => CONTACTS_ART.into(),
         AppKind::Calendar => calendar_icon(),
+        // An original chat-bubble mark (not WhatsApp's logo).
+        AppKind::WhatsApp => r##"<path d="M50 20c-17.7 0-32 12.6-32 28.2 0 8.4 4.2 16 10.9 21.1L25 81l13.6-6.2c3.6 1.1 7.4 1.6 11.4 1.6 17.7 0 32-12.6 32-28.2S67.7 20 50 20z" fill="#fff"/><circle cx="37" cy="48" r="4.5" fill="#1fb457"/><circle cx="50" cy="48" r="4.5" fill="#1fb457"/><circle cx="63" cy="48" r="4.5" fill="#1fb457"/>"##.into(),
     }
 }
 

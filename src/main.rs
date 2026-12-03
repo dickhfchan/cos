@@ -1,6 +1,7 @@
 //! COSMIC Mobile: a phone-shaped, multi-touch shell built on libcosmic,
 //! the toolkit behind the COSMIC desktop.
 
+mod android;
 mod apps;
 #[cfg(feature = "browser")]
 mod browser;

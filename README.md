@@ -119,6 +119,18 @@ calls, sends and receives SMS, and powers the radio down in Airplane mode.
 See [docs/postmarketos.md](docs/postmarketos.md) for running cos on a
 OnePlus 6/6T with postmarketOS.
 
+### WhatsApp (Android, via Waydroid)
+
+The WhatsApp icon runs the real Android WhatsApp through
+[Waydroid](https://waydro.id) on Linux (`src/android.rs`):
+
+- **Not installed yet:** it installs WhatsApp's APK from `~/Downloads`.
+- **Installed:** it opens WhatsApp in its own window.
+- **No Waydroid (e.g. macOS):** it explains what's needed.
+
+See [docs/waydroid-desktop.md](docs/waydroid-desktop.md) to set up a Linux
+desktop, or [docs/postmarketos.md](docs/postmarketos.md) for the phone.
+
 ## Music, Weather, Camera, Notes and Reminders
 
 - **Music** plays mp3, m4a/AAC, FLAC, Ogg and WAV files from `~/Music`
@@ -261,6 +273,7 @@ natively with per-finger ids.
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
 | `src/pim.rs` | Contacts, calls, messages and events: storage, state and updates |
 | `src/modem.rs` | The cellular modem: ModemManager/callaudiod over D-Bus on Linux, a simulated modem elsewhere; status, calls, SMS |
+| `src/android.rs` | Android apps through Waydroid: WhatsApp (install the APK, launch) |
 | `src/pim_view.rs` | The Phone, Contacts, Messages and Calendar screens |
 | `src/music.rs` | Music: library scan, synthesized tracks, rodio playback, views |
 | `src/weather.rs` | Weather: Open-Meteo forecasts and city search, views |

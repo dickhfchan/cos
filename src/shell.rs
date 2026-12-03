@@ -145,6 +145,7 @@ pub enum Message {
     Music(crate::music::MusicMsg),
     Weather(crate::weather::WeatherMsg),
     Stocks(crate::stocks::StocksMsg),
+    Android(crate::android::AndroidMsg),
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
     Reminders(crate::reminders::RemMsg),
@@ -256,6 +257,7 @@ pub struct App {
     pub music: crate::music::MusicState,
     pub weather: crate::weather::WeatherState,
     pub stocks: crate::stocks::StocksState,
+    pub android: crate::android::AndroidState,
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
     pub reminders: crate::reminders::RemState,
@@ -613,6 +615,9 @@ impl App {
         self.end_edit();
         if k == AppKind::Browser {
             return self.browser_ensure();
+        }
+        if k == AppKind::WhatsApp {
+            return self.android_open();
         }
         Task::none()
     }
@@ -1108,6 +1113,7 @@ impl cosmic::Application for App {
             music: crate::music::MusicState::new(),
             weather: crate::weather::WeatherState::new(),
             stocks: crate::stocks::StocksState::new(),
+            android: Default::default(),
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
             reminders: crate::reminders::RemState::new(),
@@ -1318,6 +1324,7 @@ impl App {
             Message::Music(m) => self.music_update(m),
             Message::Weather(m) => return self.weather_update(m),
             Message::Stocks(m) => return self.stocks_update(m),
+            Message::Android(m) => return self.android_update(m),
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
             Message::Reminders(m) => return self.reminders_update(m),
