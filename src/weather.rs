@@ -130,12 +130,25 @@ fn background<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> im
 }
 
 fn get_json(url: &str) -> Result<Value, String> {
-    let resp = ureq::get(url).timeout(Duration::from_secs(15)).call().map_err(|e| format!("{e}"))?;
+    get_json_within(url, Duration::from_secs(15))
+}
+
+fn get_json_within(url: &str, timeout: Duration) -> Result<Value, String> {
+    let resp = ureq::get(url).timeout(timeout).call().map_err(|e| format!("{e}"))?;
     let text = resp.into_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// Open-Meteo first; wttr.in if it doesn't answer. Some networks (e.g.
+/// mobile data in mainland China) can't reach Open-Meteo's forecast server.
 fn fetch(city: &City) -> Result<Forecast, String> {
+    match fetch_open_meteo(city) {
+        Ok(f) => Ok(f),
+        Err(e) => fetch_wttr(city).map_err(|e2| format!("{e} (and wttr.in: {e2})")),
+    }
+}
+
+fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}\
          &current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m\
@@ -144,7 +157,7 @@ fn fetch(city: &City) -> Result<Forecast, String> {
          &timezone=auto&forecast_days=10",
         city.lat, city.lon
     );
-    let v = get_json(&url)?;
+    let v = get_json_within(&url, Duration::from_secs(8))?;
     let num = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
     let cur = &v["current"];
     let now = cur["time"].as_str().unwrap_or("");
@@ -189,6 +202,102 @@ fn fetch(city: &City) -> Result<Forecast, String> {
         days,
         sunrise: clock(&d["sunrise"][0]),
         sunset: clock(&d["sunset"][0]),
+    })
+}
+
+/// wttr.in's weather codes → WMO codes (what `describe` and `symbol` use).
+fn wmo_from_wwo(code: u32) -> u8 {
+    match code {
+        113 => 0,
+        116 => 2,
+        119 | 122 => 3,
+        143 | 248 | 260 => 45,
+        176 | 263 | 266 | 293 | 296 => 61,
+        299 | 302 => 63,
+        305 | 308 => 65,
+        353 | 356 | 359 => 81,
+        179 | 182 | 185 | 281 | 284 | 311 | 314 | 317 | 350 | 362 | 365 | 374 | 377 => 66,
+        227 | 230 => 75,
+        320 | 323 | 326 => 71,
+        329 | 332 => 73,
+        335 | 338 => 75,
+        368 | 371 => 85,
+        200 | 386 | 389 | 392 | 395 => 95,
+        _ => 3,
+    }
+}
+
+/// "06:37 AM" → minutes since midnight.
+fn ampm_minutes(s: &str) -> Option<u32> {
+    let (time, half) = s.trim().split_once(' ')?;
+    let (h, m) = time.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    let h = h % 12 + if half.eq_ignore_ascii_case("PM") { 12 } else { 0 };
+    Some(h * 60 + m)
+}
+
+/// The fallback: wttr.in's JSON. It has 3 days in 3-hour steps, in the
+/// city's local time. Its "now" is in UTC, so the city's offset is
+/// estimated from its longitude.
+fn fetch_wttr(city: &City) -> Result<Forecast, String> {
+    let v = get_json(&format!("https://wttr.in/{:.3},{:.3}?format=j1", city.lat, city.lon))?;
+    parse_wttr(&v, city.lon, chrono::Utc::now().naive_utc())
+}
+
+fn parse_wttr(v: &Value, lon: f64, utc_now: chrono::NaiveDateTime) -> Result<Forecast, String> {
+    use chrono::Timelike;
+    let num = |v: &Value| v.as_str().and_then(|s| s.trim().parse::<f32>().ok()).unwrap_or(0.0);
+    let code = |v: &Value| wmo_from_wwo(v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0));
+    let cur = &v["current_condition"][0];
+    let days_v = v["weather"].as_array().filter(|a| !a.is_empty()).ok_or("wttr.in sent no forecast")?;
+    let local_now = utc_now + chrono::Duration::hours((lon / 15.0).round() as i64);
+    let today = local_now.date();
+    let sun = |d: &Value| (ampm_minutes(d["astronomy"][0]["sunrise"].as_str().unwrap_or("")), ampm_minutes(d["astronomy"][0]["sunset"].as_str().unwrap_or("")));
+    let is_day = |d: &Value, minute: u32| match sun(d) {
+        (Some(rise), Some(set)) => minute >= rise && minute < set,
+        _ => (6 * 60..18 * 60).contains(&minute),
+    };
+    // Every 3-hour slot from the one containing now, for 24 hours.
+    let mut hours = Vec::new();
+    for d in days_v {
+        let Ok(date) = chrono::NaiveDate::parse_from_str(d["date"].as_str().unwrap_or(""), "%Y-%m-%d") else { continue };
+        for h in d["hourly"].as_array().into_iter().flatten() {
+            let hhmm: u32 = h["time"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let at = date.and_hms_opt(hhmm / 100, 0, 0).unwrap_or_default();
+            if at + chrono::Duration::hours(3) <= local_now || hours.len() >= 9 {
+                continue;
+            }
+            let label = if hours.is_empty() { "Now".to_string() } else { format!("{:02}", hhmm / 100) };
+            hours.push((label, num(&h["tempC"]), code(&h["weatherCode"]), is_day(d, hhmm / 100 * 60)));
+        }
+    }
+    let days = days_v
+        .iter()
+        .filter_map(|d| {
+            let date = chrono::NaiveDate::parse_from_str(d["date"].as_str()?, "%Y-%m-%d").ok()?;
+            if date < today {
+                return None;
+            }
+            let label = if date == today { "Today".to_string() } else { date.format("%a").to_string() };
+            // The day's weather: the midday slot's code.
+            let noon = d["hourly"].as_array().and_then(|a| a.get(4)).map(|h| code(&h["weatherCode"])).unwrap_or(3);
+            Some((label, num(&d["mintempC"]), num(&d["maxtempC"]), noon))
+        })
+        .collect();
+    let first = &days_v[0];
+    let hm = |m: Option<u32>| m.map(|m| format!("{:02}:{:02}", m / 60, m % 60)).unwrap_or_default();
+    let (rise, set) = sun(first);
+    Ok(Forecast {
+        temp: num(&cur["temp_C"]),
+        feels: num(&cur["FeelsLikeC"]),
+        code: code(&cur["weatherCode"]),
+        day: is_day(first, local_now.hour() * 60 + local_now.minute()),
+        wind: num(&cur["windspeedKmph"]),
+        humidity: num(&cur["humidity"]),
+        hours,
+        days,
+        sunrise: hm(rise),
+        sunset: hm(set),
     })
 }
 
@@ -606,4 +715,48 @@ fn list(app: &App) -> Element<'_, Message> {
         );
     }
     widget::scrollable(col).height(Length::Fill).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live: a forecast for Shanghai (Open-Meteo, or wttr.in if blocked).
+    /// Run with `cargo test -- --ignored live_weather`.
+    #[test]
+    #[ignore]
+    fn live_weather() {
+        let c = City { name: "Shanghai".into(), region: String::new(), lat: 31.22, lon: 121.46 };
+        let f = fetch(&c).unwrap();
+        eprintln!("{}°C, {}, {} hours, {} days", f.temp, describe(f.code), f.hours.len(), f.days.len());
+        assert!(!f.hours.is_empty() && !f.days.is_empty());
+    }
+
+    #[test]
+    fn reads_wttr_json() {
+        let slot = |t: &str, c: &str, code: &str| serde_json::json!({"time": t, "tempC": c, "weatherCode": code});
+        let day = |date: &str, min: &str, max: &str| {
+            serde_json::json!({
+                "date": date, "mintempC": min, "maxtempC": max,
+                "astronomy": [{"sunrise": "06:37 AM", "sunset": "04:51 PM"}],
+                "hourly": [slot("0", "14", "113"), slot("300", "13", "116"), slot("600", "14", "119"), slot("900", "16", "296"),
+                           slot("1200", "20", "113"), slot("1500", "20", "338"), slot("1800", "18", "389"), slot("2100", "18", "143")]
+            })
+        };
+        let v = serde_json::json!({
+            "current_condition": [{"temp_C": "19", "FeelsLikeC": "17", "weatherCode": "113", "windspeedKmph": "18", "humidity": "66"}],
+            "weather": [day("2026-12-04", "13", "21"), day("2026-12-05", "12", "19"), day("2026-12-06", "10", "15")]
+        });
+        // 04:30 UTC is 12:30 in Shanghai (lon 121.5 → UTC+8).
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap().and_hms_opt(4, 30, 0).unwrap();
+        let f = parse_wttr(&v, 121.5, now).unwrap();
+        assert_eq!((f.temp, f.feels, f.code, f.day), (19.0, 17.0, 0, true));
+        assert_eq!((f.sunrise.as_str(), f.sunset.as_str()), ("06:37", "16:51"));
+        let labels: Vec<&str> = f.hours.iter().map(|h| h.0.as_str()).collect();
+        assert_eq!(labels, vec!["Now", "15", "18", "21", "00", "03", "06", "09", "12"]);
+        assert_eq!(f.hours[1].2, 75); // heavy snow
+        assert!(!f.hours[2].3); // 18:00 is after sunset
+        let days: Vec<&str> = f.days.iter().map(|d| d.0.as_str()).collect();
+        assert_eq!(days, vec!["Today", "Sat", "Sun"]);
+    }
 }

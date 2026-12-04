@@ -1,7 +1,11 @@
-//! Camera: a live viewfinder from the computer's camera (nokhwa:
-//! AVFoundation on macOS, V4L2 on Linux) and a shutter that saves photos
-//! to `~/Pictures/cos-mobile/`. Capture runs on its own thread while the
-//! app is on screen. Built only with the `camera` cargo feature.
+//! Camera: a live viewfinder and a shutter that saves photos to
+//! `~/Pictures/cos-mobile/`. Capture runs on its own thread while the app
+//! is on screen. Built only with the `camera` cargo feature.
+//!
+//! * Phones (postmarketOS): the sensors need libcamera, so frames come from
+//!   a GStreamer pipeline (`libcamerasrc`), turned upright per camera.
+//! * Otherwise nokhwa reads the computer's camera (AVFoundation on macOS,
+//!   V4L2 webcams on Linux).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +47,9 @@ struct Shared {
     frame: Mutex<Option<(u32, u32, Vec<u8>)>>,
     status: Mutex<Option<Status>>,
     stop: AtomicBool,
+    /// The capture process (GStreamer), killed straight away on stop: it
+    /// may be blocked waiting for a frame that never comes.
+    pid: Mutex<Option<u32>>,
 }
 
 pub struct CameraState {
@@ -92,6 +99,9 @@ impl CameraState {
     fn stop(&mut self) {
         if let Some(s) = self.shared.take() {
             s.stop.store(true, Ordering::Relaxed);
+            if let Some(pid) = s.pid.lock().unwrap().take() {
+                let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+            }
         }
         self.status = Status::Off;
         self.frame = None;
@@ -119,6 +129,31 @@ fn capture(shared: Arc<Shared>, device: u32) {
     use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 
     let set = |s: Status| *shared.status.lock().unwrap() = Some(s);
+
+    #[cfg(target_os = "linux")]
+    {
+        let cams = libcam::list();
+        if !cams.is_empty() {
+            let cam = &cams[device as usize % cams.len()];
+            let mut r = libcam::run(&shared, cam);
+            // PipeWire's camera can get stuck after a capture was cut off
+            // ("format negotiation failed" from then on): restart it once.
+            if r.as_ref().is_err_and(|e| e.contains("didn't start")) && cam.pipewire.is_some() && !shared.stop.load(Ordering::Relaxed) {
+                let _ = std::process::Command::new("systemctl").args(["--user", "restart", "wireplumber", "pipewire"]).status();
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if !shared.stop.load(Ordering::Relaxed) {
+                    let cams = libcam::list();
+                    if let Some(c) = cams.iter().find(|c| c.id == cam.id) {
+                        r = libcam::run(&shared, c);
+                    }
+                }
+            }
+            if let Err(e) = r {
+                set(Status::Failed(e));
+            }
+            return;
+        }
+    }
 
     // macOS: ask for camera permission first (the system shows a prompt
     // the first time) and wait for the answer.
@@ -161,7 +196,7 @@ fn capture(shared: Arc<Shared>, device: u32) {
             }
         };
         let (w, h) = (frame.width(), frame.height());
-        *shared.frame.lock().unwrap() = Some(viewfinder(w, h, frame.as_raw()));
+        *shared.frame.lock().unwrap() = Some(viewfinder(w, h, frame.as_raw(), true));
         if !live {
             live = true;
             set(Status::Live);
@@ -177,11 +212,192 @@ fn capture(shared: Arc<Shared>, _device: u32) {
     ));
 }
 
-/// Crops a frame to a centred 3:4 portrait, mirrors it like a selfie
-/// camera, and halves it until it's under 2 MB (so iced uploads it in the
-/// same frame instead of on a worker thread, which would flicker).
+/// libcamera cameras through GStreamer (Linux phones).
+#[cfg(all(feature = "camera", target_os = "linux"))]
+mod libcam {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use super::{Shared, Status, viewfinder};
+
+    /// Frames are asked for at this size, before turning upright.
+    const W: u32 = 640;
+    const H: u32 = 480;
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Cam {
+        /// libcamera's id for the sensor (a device-tree path).
+        pub id: String,
+        pub front: bool,
+        /// Degrees the sensor is mounted at (libcamera's rotation).
+        pub rotation: u32,
+        /// PipeWire's node name, when PipeWire runs the camera (it does in
+        /// a desktop session, and then GStreamer hides direct libcamera).
+        pub pipewire: Option<String>,
+    }
+
+    /// The libcamera cameras, rear ones first.
+    pub fn list() -> Vec<Cam> {
+        let Ok(out) = Command::new("gst-device-monitor-1.0").arg("Video/Source").stderr(Stdio::null()).output() else { return vec![] };
+        let mut cams = parse(&String::from_utf8_lossy(&out.stdout));
+        cams.sort_by(|a, b| a.front.cmp(&b.front).then(a.id.cmp(&b.id)));
+        cams
+    }
+
+    /// Reads `gst-device-monitor-1.0 Video/Source` output: one block per
+    /// device, starting with `name  : …`. A libcamera camera shows up as a
+    /// PipeWire node (`api.libcamera.path`, `node.name`, lowercase
+    /// `location`/`rotation`), as a libcamerasrc device (`Location`,
+    /// `Rotation`, a `libcamerasrc camera-name='…'` line), or both; other
+    /// cameras (USB webcams) are left to nokhwa.
+    pub fn parse(text: &str) -> Vec<Cam> {
+        #[derive(Default)]
+        struct Block {
+            id: Option<String>,
+            front: bool,
+            rotation: u32,
+            node: Option<String>,
+        }
+        let mut blocks: Vec<Block> = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("name") && line.contains(':') && !line.starts_with("name.") {
+                blocks.push(Block::default());
+                continue;
+            }
+            let Some(b) = blocks.last_mut() else { continue };
+            let value = |l: &str| l.split_once('=').map(|(_, v)| v.trim().split_whitespace().next().unwrap_or("").to_string()).unwrap_or_default();
+            if line.starts_with("api.libcamera.path") {
+                b.id = Some(value(line));
+            } else if line.starts_with("api.libcamera.rotation") || line.starts_with("api.libcamera.Rotation") {
+                b.rotation = value(line).parse().unwrap_or(0);
+            } else if line.starts_with("api.libcamera.location") || line.starts_with("api.libcamera.Location") {
+                b.front = value(line).to_lowercase().contains("front");
+            } else if line.starts_with("node.name") {
+                b.node = Some(value(line));
+            } else if let Some(rest) = line.strip_prefix("gst-launch-1.0 libcamerasrc camera-name=") {
+                let id = rest.split(" !").next().unwrap_or("").trim().trim_matches(['\'', '"']);
+                if !id.is_empty() {
+                    b.id = Some(id.to_string());
+                }
+            }
+        }
+        let mut cams: Vec<Cam> = Vec::new();
+        for b in blocks {
+            let Some(id) = b.id else { continue };
+            match cams.iter_mut().find(|c| c.id == id) {
+                // The same sensor listed twice: keep PipeWire's way in.
+                Some(c) => {
+                    if c.pipewire.is_none() {
+                        c.pipewire = b.node;
+                    }
+                }
+                None => cams.push(Cam { id, front: b.front, rotation: b.rotation, pipewire: b.node }),
+            }
+        }
+        cams
+    }
+
+    pub fn run(shared: &Arc<Shared>, cam: &Cam) -> Result<(), String> {
+        let method = match cam.rotation {
+            90 => "counterclockwise",
+            180 => "rotate-180",
+            270 => "clockwise",
+            _ => "none",
+        };
+        let (w, h) = if cam.rotation % 180 == 90 { (H, W) } else { (W, H) };
+        // A pipeline left over from before (cos restarted while the camera
+        // was on) would hold the camera.
+        for src in ["gst-launch-1.0 -q pipewiresrc", "gst-launch-1.0 -q libcamerasrc"] {
+            let _ = Command::new("pkill").args(["-f", src]).status();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // GStreamer's messages go to a log, for when the camera fails.
+        let log = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(|d| std::path::PathBuf::from(d).join("cos-camera.log"))
+            .and_then(|p| std::fs::File::create(p).ok());
+        let mut child = Command::new("gst-launch-1.0")
+            .args(match &cam.pipewire {
+                Some(node) => vec!["-q".to_string(), "pipewiresrc".into(), format!("target-object={node}")],
+                None => vec!["-q".to_string(), "libcamerasrc".into(), format!("camera-name={}", cam.id)],
+            })
+            // Not every sensor offers 640×480 (the 6T's front one doesn't):
+            // take what it gives and scale, keeping the aspect ratio.
+            .args(["!", "videoscale", "!", &format!("video/x-raw,width={W},height={H}")])
+            .args(["!", "videoconvert", "!", "videoflip", &format!("method={method}"), "!", "video/x-raw,format=RGBA", "!", "fdsink", "fd=1"])
+            .stdout(Stdio::piped())
+            .stderr(log.map(Stdio::from).unwrap_or_else(Stdio::null))
+            .spawn()
+            .map_err(|e| format!("Couldn't start the camera (GStreamer: {e}). Install gstreamer-tools and libcamera-gstreamer."))?;
+        *shared.pid.lock().unwrap() = Some(child.id());
+        let mut out = child.stdout.take().ok_or("no camera output")?;
+        let mut frame = vec![0u8; (w * h * 4) as usize];
+        let mut live = false;
+        let result = loop {
+            if shared.stop.load(Ordering::Relaxed) {
+                break Ok(());
+            }
+            if out.read_exact(&mut frame).is_err() {
+                break Err(if live {
+                    "The camera stopped.".to_string()
+                } else {
+                    "The camera didn't start. Details are in $XDG_RUNTIME_DIR/cos-camera.log.".to_string()
+                });
+            }
+            let (x0, x1) = trim_black(w, h, &frame);
+            let cropped = crop_columns(w, h, &frame, x0, x1);
+            *shared.frame.lock().unwrap() = Some(viewfinder(x1 - x0, h, &cropped, cam.front));
+            if !live {
+                live = true;
+                *shared.status.lock().unwrap() = Some(Status::Live);
+            }
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        shared.pid.lock().unwrap().take();
+        result
+    }
+
+    /// The columns [x0, x1) that aren't black edges (the sensor's unused
+    /// rows show up as a black strip once turned upright).
+    pub fn trim_black(w: u32, h: u32, rgba: &[u8]) -> (u32, u32) {
+        let dark = |x: u32| {
+            (1..8).all(|k| {
+                let i = (((h * k / 8) * w + x) * 4) as usize;
+                rgba[i] < 10 && rgba[i + 1] < 10 && rgba[i + 2] < 10
+            })
+        };
+        let mut x0 = 0;
+        while x0 < w / 4 && dark(x0) {
+            x0 += 1;
+        }
+        let mut x1 = w;
+        while x1 > w * 3 / 4 && dark(x1 - 1) {
+            x1 -= 1;
+        }
+        (x0, x1)
+    }
+
+    fn crop_columns(w: u32, h: u32, rgba: &[u8], x0: u32, x1: u32) -> Vec<u8> {
+        if x0 == 0 && x1 == w {
+            return rgba.to_vec();
+        }
+        let mut out = Vec::with_capacity(((x1 - x0) * h * 4) as usize);
+        for y in 0..h {
+            let row = ((y * w) * 4) as usize;
+            out.extend_from_slice(&rgba[row + (x0 * 4) as usize..row + (x1 * 4) as usize]);
+        }
+        out
+    }
+}
+
+/// Crops a frame to a centred 3:4 portrait, mirrors it if asked (front and
+/// laptop cameras, like a selfie camera), and halves it until it's under
+/// 2 MB (so iced uploads it in the same frame instead of on a worker
+/// thread, which would flicker).
 #[cfg_attr(not(feature = "camera"), allow(dead_code))]
-fn viewfinder(w: u32, h: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+fn viewfinder(w: u32, h: u32, rgba: &[u8], mirror: bool) -> (u32, u32, Vec<u8>) {
     let (cw, ch) = if w * 4 > h * 3 { (h * 3 / 4, h) } else { (w, w * 4 / 3) };
     let (x0, y0) = ((w - cw) / 2, (h - ch) / 2);
     let mut step = 1;
@@ -193,7 +409,7 @@ fn viewfinder(w: u32, h: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
     for y in 0..oh {
         let sy = y0 + y * step;
         for x in 0..ow {
-            let sx = x0 + cw - 1 - x * step;
+            let sx = if mirror { x0 + cw - 1 - x * step } else { x0 + x * step };
             let i = ((sy * w + sx) * 4) as usize;
             out.extend_from_slice(&[rgba[i], rgba[i + 1], rgba[i + 2], 255]);
         }
@@ -255,6 +471,26 @@ fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Re
     std::fs::write(path, png)
 }
 
+/// What the flip button says it switched to.
+fn camera_name(device: u32) -> String {
+    #[cfg(all(feature = "camera", target_os = "linux"))]
+    {
+        let cams = libcam::list();
+        if !cams.is_empty() {
+            let c = &cams[device as usize % cams.len()];
+            let rear = cams.iter().filter(|c| !c.front).count();
+            return if c.front {
+                "Front camera".into()
+            } else if rear > 1 && cams.iter().filter(|c| !c.front).position(|x| x == c) == Some(1) {
+                "Second rear camera".into()
+            } else {
+                "Rear camera".into()
+            };
+        }
+    }
+    format!("Camera {}", device + 1)
+}
+
 impl App {
     fn camera_visible(&self) -> bool {
         self.current_app() == Some(AppKind::Camera)
@@ -310,7 +546,7 @@ impl App {
             CameraMsg::Flip => {
                 cam.device = (cam.device + 1) % 4;
                 cam.stop();
-                cam.message = Some(format!("Camera {}", cam.device + 1));
+                cam.message = Some(camera_name(cam.device));
             }
             CameraMsg::Review => {
                 if let Some((handle, _)) = &cam.last_photo {
@@ -400,12 +636,12 @@ mod tests {
     fn viewfinder_crops_to_portrait_under_2mb() {
         let (w, h) = (1280u32, 720u32);
         let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8).collect();
-        let (ow, oh, out) = viewfinder(w, h, &rgba);
+        let (ow, oh, out) = viewfinder(w, h, &rgba, true);
         assert_eq!((ow, oh), (540, 720));
         assert_eq!(out.len(), (ow * oh * 4) as usize);
         let (fw, fh) = (1920u32, 1080u32);
         let big = vec![0u8; (fw * fh * 4) as usize];
-        let (bw, bh, b) = viewfinder(fw, fh, &big);
+        let (bw, bh, b) = viewfinder(fw, fh, &big, true);
         assert!(b.len() < 1_900_000 && bw * 4 == bh * 3, "{bw}x{bh}");
     }
 
@@ -422,5 +658,37 @@ mod tests {
             std::fs::copy(&path, keep).unwrap();
         }
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(all(test, feature = "camera", target_os = "linux"))]
+mod libcam_tests {
+    use super::libcam::*;
+
+    #[test]
+    fn reads_device_monitor() {
+        // In a session: PipeWire's nodes, plus a USB webcam.
+        let pw = "Device found:\n\tname  : Built-in Front Camera\n\tclass : Video/Source\n\tproperties:\n\t\tapi.libcamera.path = /cci/i2c-bus@0/camera@10\n\t\tapi.libcamera.location = front\n\t\tapi.libcamera.rotation = 90\n\t\tnode.name = libcamera_input._front\n\tgst-launch-1.0 pipewiresrc target-object=61 ! ...\n\nDevice found:\n\tname  : Built-in Back Camera\n\t\tapi.libcamera.path = /cci/i2c-bus@0/camera@1a\n\t\tapi.libcamera.location = back\n\t\tapi.libcamera.rotation = 270\n\t\tnode.name = libcamera_input._back\n\nDevice found:\n\tname  : Some webcam\n\tgst-launch-1.0 v4l2src ! ...\n";
+        let cams = parse(pw);
+        assert_eq!(cams.len(), 2);
+        assert_eq!((cams[0].front, cams[0].rotation, cams[0].pipewire.as_deref()), (true, 90, Some("libcamera_input._front")));
+        assert_eq!((cams[1].id.as_str(), cams[1].front, cams[1].rotation), ("/cci/i2c-bus@0/camera@1a", false, 270));
+        // Without PipeWire: libcamerasrc devices.
+        let lc = "Device found:\n\tname  : /cci/i2c-bus@0/camera@1a\n\t\tapi.libcamera.Rotation = 270 (gint)\n\t\tapi.libcamera.Location = CameraLocationBack\n\tgst-launch-1.0 libcamerasrc camera-name='/cci/i2c-bus@0/camera@1a' ! ...\n";
+        let cams = parse(lc);
+        assert_eq!(cams, vec![Cam { id: "/cci/i2c-bus@0/camera@1a".into(), front: false, rotation: 270, pipewire: None }]);
+    }
+
+    #[test]
+    fn trims_black_edges() {
+        let (w, h) = (20u32, 16u32);
+        let mut f = vec![200u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..3 {
+                let i = ((y * w + x) * 4) as usize;
+                f[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        assert_eq!(trim_black(w, h, &f), (3, 20));
     }
 }

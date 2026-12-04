@@ -229,6 +229,25 @@ impl Data {
         Self { contacts, calls, texts, events }
     }
 
+    /// The example calls and texts use these made-up numbers.
+    pub fn is_demo_number(number: &str) -> bool {
+        number.starts_with("+1 555 01")
+    }
+
+    /// Drops the example calls and texts (once a real modem is there).
+    /// Returns whether anything was removed.
+    pub fn drop_demo(&mut self) -> bool {
+        let before = self.calls.len() + self.texts.len();
+        self.calls.retain(|c| !Self::is_demo_number(&c.number));
+        self.texts.retain(|t| !Self::is_demo_number(&t.number));
+        let changed = self.calls.len() + self.texts.len() != before;
+        if changed {
+            self.save_calls();
+            self.save_texts();
+        }
+        changed
+    }
+
     pub fn save_contacts(&self) {
         write(
             "contacts.tsv",
@@ -417,6 +436,8 @@ pub enum PimMsg {
     MessageTo(String),
     Compose(bool),
     ComposeTo(String),
+    /// Enter pressed in "To:".
+    ComposeSubmit,
     Draft(String),
     Send,
     // Calendar
@@ -551,6 +572,21 @@ impl App {
                 pim.compose_to.clear();
             }
             PimMsg::ComposeTo(s) => pim.compose_to = s,
+            // Enter in "To:": a typed number, or the one contact that matches.
+            PimMsg::ComposeSubmit => {
+                let q = pim.compose_to.trim().to_string();
+                let qn = norm(&q);
+                let target = if !qn.trim_start_matches('+').is_empty() && q.chars().all(|c| c.is_ascii_digit() || " +-()".contains(c)) {
+                    Some(q)
+                } else {
+                    let ql = q.to_lowercase();
+                    let hits: Vec<String> = pim.data.contacts.iter().filter(|c| !c.phone.is_empty() && c.name().to_lowercase().contains(&ql)).map(|c| c.phone.clone()).collect();
+                    (hits.len() == 1).then(|| hits[0].clone())
+                };
+                if let Some(n) = target {
+                    return self.pim_update(PimMsg::MessageTo(n));
+                }
+            }
             PimMsg::Draft(s) => pim.draft = s,
             PimMsg::Send => {
                 let body = pim.draft.trim().to_string();

@@ -149,6 +149,7 @@ pub enum Message {
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
     Mail(crate::mail::MailMsg),
+    Net(crate::net::NetMsg),
     Reminders(crate::reminders::RemMsg),
     Search(crate::search::SearchMsg),
     Settings(crate::settings::SetMsg),
@@ -262,6 +263,7 @@ pub struct App {
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
     pub mail: crate::mail::MailState,
+    pub net: crate::net::NetState,
     pub reminders: crate::reminders::RemState,
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
@@ -1126,6 +1128,7 @@ impl cosmic::Application for App {
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
             mail: crate::mail::MailState::new(),
+            net: Default::default(),
             reminders: crate::reminders::RemState::new(),
             installed: Vec::new(),
             dock: Vec::new(),
@@ -1182,6 +1185,7 @@ impl cosmic::Application for App {
         ];
         subs.push(self.browser_subscription());
         subs.push(crate::modem::subscription().map(Message::Modem));
+        subs.push(crate::net::subscription().map(|e| Message::Net(crate::net::NetMsg::Event(e))));
         if self.mail.account.is_some() {
             subs.push(cosmic::iced::time::every(crate::mail::POLL).map(|_| Message::Mail(crate::mail::MailMsg::Poll)));
         }
@@ -1341,6 +1345,7 @@ impl App {
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
             Message::Mail(m) => return self.mail_update(m),
+            Message::Net(m) => self.net_update(m),
             Message::Reminders(m) => return self.reminders_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {
@@ -1356,11 +1361,12 @@ impl App {
             }
             Message::ClosePanel => self.panel_t.to(0.0),
             Message::Toggle(q) => match q {
-                Qs::Wifi => self.wifi = !self.wifi,
+                Qs::Wifi => self.toggle_wifi(),
                 Qs::Bluetooth => self.bluetooth = !self.bluetooth,
                 Qs::Airplane => {
                     self.airplane = !self.airplane;
                     crate::modem::send(crate::modem::Cmd::Airplane(self.airplane));
+                    crate::net::send(crate::net::Cmd::Airplane(self.airplane));
                     if self.airplane {
                         self.wifi = false;
                         self.bluetooth = false;

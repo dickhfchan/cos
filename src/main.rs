@@ -21,6 +21,7 @@ mod camera;
 mod notes;
 mod mail;
 mod modem;
+mod net;
 mod notify;
 mod reminders;
 mod search;

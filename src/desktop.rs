@@ -64,7 +64,7 @@ fn top_panel(app: &App) -> Element<'_, Message> {
     .on_press(Message::ToggleLauncher);
 
     let mut applets = row![].spacing(10).align_y(Alignment::Center);
-    if app.wifi {
+    if app.wifi_shown() {
         applets = applets.push(icons::icon(icons::WIFI, fg, 16.0));
     }
     if app.bluetooth {

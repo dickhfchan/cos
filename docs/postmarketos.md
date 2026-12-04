@@ -174,11 +174,12 @@ In the cos session:
 | SMS: send and receive | ModemManager `Messaging` | Received texts are moved into `~/.config/cos-mobile/messages.tsv`, then deleted from the modem |
 | Airplane mode | ModemManager `Enable` | |
 | Battery | `/sys/class/power_supply` | |
+| Wi-Fi, WPA-Enterprise, mobile data | NetworkManager (`nmcli`) | Settings › Wi-Fi joins networks; Control Centre's green tile is mobile data |
+| Camera | libcamera through GStreamer (PipeWire in the session) | `gstreamer-tools` and `libcamera-gstreamer`; colours need libcamera tuning for these sensors |
+| Date & Time, time zone | systemd's timedated | A polkit rule (`pmos/50-cos-timedate.rules`) lets the phone's user change them; the default zone is Singapore |
 
 Not done yet:
 
-- The mobile data switch (needs NetworkManager; set it up with `nmcli`
-  as in step 6).
 - Locking and blanking the screen with the power button.
 - MMS.
 - Ringtones and vibration.

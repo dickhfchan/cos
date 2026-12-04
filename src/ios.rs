@@ -8,7 +8,6 @@ use cosmic::iced::{Alignment, Border, Color, Font, Length, Shadow, Vector};
 use cosmic::widget::{self, button, column, container, row, text};
 use cosmic::{Element, theme};
 
-use crate::icons;
 use crate::shell::{App, Message};
 
 /// Helvetica Neue ships with macOS and gives the classic iOS look; other
@@ -264,14 +263,6 @@ pub fn segmented<'a>(p: &Palette, options: &[(&'a str, Message)], selected: usiz
 }
 
 // --- grouped lists -----------------------------------------------------------
-
-/// Small rounded colour square with a white glyph, as in Settings rows.
-pub fn row_icon<'a>(glyph: &str, bg: Color) -> Element<'a, Message> {
-    container(icons::icon(glyph, Color::WHITE, 18.0))
-        .center(Length::Fixed(29.0))
-        .class(solid(bg, 7.0))
-        .into()
-}
 
 pub struct Cell<'a> {
     pub icon: Option<Element<'a, Message>>,

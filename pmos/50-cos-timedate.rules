@@ -1,0 +1,9 @@
+// Installed as /etc/polkit-1/rules.d/50-cos-timedate.rules.
+// Lets the phone's user (signed in on the phone, in the wheel group) set
+// the time zone and automatic time from cos's Settings without a password.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.timedate1.") === 0 &&
+        subject.local && subject.active && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

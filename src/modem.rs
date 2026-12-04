@@ -407,9 +407,9 @@ mod mm {
                     };
                     if let Err(e) = r {
                         eprintln!("modem {cmd:?}: {e}");
-                        send(Event::Failed(match cmd {
+                        send(Event::Failed(match &cmd {
                             Cmd::Dial(_) => "Call failed".into(),
-                            Cmd::Sms(..) => "Message not sent".into(),
+                            Cmd::Sms(n, _) => format!("Message to {n} not sent: {e}"),
                             _ => e.to_string(),
                         }));
                     }
@@ -488,8 +488,18 @@ mod mm {
 impl App {
     pub fn modem_event(&mut self, ev: Event) {
         match ev {
-            Event::Status(s) => self.modem = s,
-            Event::Failed(why) => self.notify_from(AppKind::Phone, &why, ""),
+            Event::Status(s) => {
+                // A real modem: the example calls and texts would be
+                // mistaken for real ones.
+                if s.present && !s.simulated {
+                    self.pim.data.drop_demo();
+                }
+                self.modem = s;
+            }
+            Event::Failed(why) => {
+                let app = if why.starts_with("Message") { AppKind::Messages } else { AppKind::Phone };
+                self.notify_from(app, &why, "");
+            }
             Event::Sms { number, body, at } => {
                 let title = self.pim.data.display(&number);
                 self.pim.data.texts.push(Text { number, at, from_me: false, body: body.clone() });

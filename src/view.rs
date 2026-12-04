@@ -194,11 +194,11 @@ fn status_bar_with<'a>(app: &'a App, color: Color, left: Element<'a, Message>) -
         let bars = if app.modem.present { app.modem.bars } else { 0 };
         right = right.push(widget::svg(icons::handle(&icons::ios_signal(bars), color, 0.0)).width(19).height(19));
         // Like iOS: the network type shows when not on Wi-Fi.
-        if !app.wifi && app.modem.present && !app.modem.tech.is_empty() {
+        if !app.wifi_shown() && app.modem.present && !app.modem.tech.is_empty() {
             right = right.push(t(app.modem.tech.clone(), 14.0, Weight::Semibold, color));
         }
     }
-    if app.wifi {
+    if app.wifi_shown() {
         right = right.push(widget::svg(icons::handle(icons::IOS_WIFI, color, 2.4)).width(18).height(18));
     }
     right = right.push(widget::svg(icons::handle(&icons::ios_battery(app.settings.battery.map_or(1.0, |b| b.0)), color, 1.0)).width(28).height(28));
@@ -1056,7 +1056,13 @@ fn control_center(app: &App) -> Element<'_, Message> {
         column![
             row![
                 cc_round(icons::AIRPLANE, app.airplane, p.orange, Message::Toggle(Qs::Airplane), d),
-                cc_round(icons::CELLULAR, !app.airplane, p.green, Message::Toggle(Qs::Airplane), d),
+                // Mobile data when NetworkManager runs it; else the radio (airplane).
+                if app.net.status.managed {
+                    let on = app.net.status.data_on && !app.airplane;
+                    cc_round(icons::CELLULAR, on, p.green, Message::Net(crate::net::NetMsg::Data(!on)), d)
+                } else {
+                    cc_round(icons::CELLULAR, !app.airplane, p.green, Message::Toggle(Qs::Airplane), d)
+                },
             ]
             .spacing(12),
             row![

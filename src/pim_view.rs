@@ -695,7 +695,8 @@ fn compose<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
         .filter(|c| !c.phone.is_empty() && (ql.is_empty() || c.name().to_lowercase().contains(&ql) || (!qn.is_empty() && crate::pim::norm(&c.phone).contains(&qn))))
         .collect();
     let mut list = column![];
-    if qn.trim_start_matches('+').len() >= 3 && people.is_empty() {
+    // A typed number can always be messaged, even if it matches a contact.
+    if qn.trim_start_matches('+').len() >= 3 && q.chars().all(|c| c.is_ascii_digit() || " +-()".contains(c)) {
         list = list.push(
             ios::flat(container(t(format!("Message {q}"), 17.0, Weight::Normal, p.blue)).padding([12, 16]).width(Length::Fill), Color::TRANSPARENT, p.cell_pressed, 0.0, m(PimMsg::MessageTo(q.to_string())))
                 .padding(0)
@@ -722,7 +723,9 @@ fn compose<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
     let cancel = link(t("Cancel", 17.0, Weight::Normal, p.blue), m(PimMsg::Compose(false)));
     column![
         bar(None, Some(t("New Message", 17.0, Weight::Semibold, p.label)), Some(cancel)),
-        row![t("To:", 16.0, Weight::Normal, p.secondary), text_input("Name or number", &app.pim.compose_to).on_input(|s| m(PimMsg::ComposeTo(s)))]
+        row![t("To:", 16.0, Weight::Normal, p.secondary), text_input("Name or number", &app.pim.compose_to)
+            .on_input(|s| m(PimMsg::ComposeTo(s)))
+            .on_submit(|_| m(PimMsg::ComposeSubmit))]
             .spacing(8)
             .align_y(Alignment::Center)
             .padding([4, 16, 8, 16]),

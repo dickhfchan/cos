@@ -153,7 +153,35 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
+/// Set once Yahoo turns us away (it refuses mainland China, for one), so
+/// later requests go straight to Tencent.
+static YAHOO_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Yahoo first; Tencent's quote service if Yahoo refuses or can't be reached.
 fn fetch(symbol: &str, range: usize) -> Result<Quote, String> {
+    use std::sync::atomic::Ordering;
+    if !YAHOO_BLOCKED.load(Ordering::Relaxed) {
+        match fetch_yahoo(symbol, range) {
+            Ok(q) => return Ok(q),
+            Err(e) if e == "Symbol not found" => return Err(e),
+            Err(_) => YAHOO_BLOCKED.store(true, Ordering::Relaxed),
+        }
+    }
+    tencent::fetch(symbol, range)
+}
+
+fn search(q: &str) -> Result<Vec<Found>, String> {
+    use std::sync::atomic::Ordering;
+    if !YAHOO_BLOCKED.load(Ordering::Relaxed) {
+        match search_yahoo(q) {
+            Ok(r) => return Ok(r),
+            Err(_) => YAHOO_BLOCKED.store(true, Ordering::Relaxed),
+        }
+    }
+    tencent::search(q)
+}
+
+fn fetch_yahoo(symbol: &str, range: usize) -> Result<Quote, String> {
     let (_, r, interval) = RANGES[range];
     let v = get_json(&format!("https://query1.finance.yahoo.com/v8/finance/chart/{}?range={r}&interval={interval}", encode(symbol)))?;
     let res = &v["chart"]["result"][0];
@@ -181,7 +209,7 @@ fn fetch(symbol: &str, range: usize) -> Result<Quote, String> {
     })
 }
 
-fn search(q: &str) -> Result<Vec<Found>, String> {
+fn search_yahoo(q: &str) -> Result<Vec<Found>, String> {
     let v = get_json(&format!("https://query1.finance.yahoo.com/v1/finance/search?q={}&quotesCount=10&newsCount=0", encode(q)))?;
     Ok(v["quotes"]
         .as_array()
@@ -197,6 +225,173 @@ fn search(q: &str) -> Result<Vec<Found>, String> {
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// Tencent's quote service (qt.gtimg.cn), which works in mainland China.
+/// Symbols stay in Yahoo's form (AAPL, 0700.HK, 600519.SS, ^GSPC) and are
+/// converted here.
+mod tencent {
+    use super::{Found, Quote, encode};
+    use serde_json::Value;
+    use std::time::Duration;
+
+    fn get(url: &str) -> Result<String, String> {
+        let resp = ureq::get(url).set("User-Agent", "Mozilla/5.0").timeout(Duration::from_secs(15)).call().map_err(|e| format!("{e}"))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes).map_err(|e| e.to_string())?;
+        // Replies are GBK; every field used here is ASCII.
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Yahoo symbol → Tencent code.
+    pub fn code(symbol: &str) -> Option<String> {
+        let s = symbol.trim().to_uppercase();
+        let index = match s.as_str() {
+            "^GSPC" => Some("usINX"),
+            "^IXIC" => Some("usIXIC"),
+            "^DJI" => Some("usDJI"),
+            "^HSI" => Some("hkHSI"),
+            "000001.SS" => Some("sh000001"),
+            _ => None,
+        };
+        if let Some(i) = index {
+            return Some(i.into());
+        }
+        if s.starts_with('^') {
+            return None;
+        }
+        if let Some(n) = s.strip_suffix(".HK") {
+            return n.parse::<u32>().ok().map(|n| format!("hk{n:05}"));
+        }
+        if let Some(n) = s.strip_suffix(".SS") {
+            return Some(format!("sh{n}"));
+        }
+        if let Some(n) = s.strip_suffix(".SZ") {
+            return Some(format!("sz{n}"));
+        }
+        if s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') && !s.contains('.') {
+            return Some(format!("us{}", s.replace('-', ".")));
+        }
+        None
+    }
+
+    fn currency(code: &str) -> &'static str {
+        match &code[..2] {
+            "us" => "USD",
+            "hk" => "HKD",
+            _ => "CNY",
+        }
+    }
+
+    /// Fields of `v_<code>="a~b~c~…";`.
+    pub fn fields(text: &str) -> Vec<String> {
+        let body = text.split_once('"').map(|(_, b)| b).unwrap_or("");
+        let body = body.rsplit_once('"').map(|(b, _)| b).unwrap_or(body);
+        body.split('~').map(str::to_string).collect()
+    }
+
+    /// The time field: "2026-12-03 16:00:01", "2026/12/04 11:59:59" or
+    /// "20261204120540", in the market's time zone.
+    fn timestamp(s: &str, code: &str) -> i64 {
+        let digits: String = s.chars().filter(char::is_ascii_digit).collect();
+        let Ok(t) = chrono::NaiveDateTime::parse_from_str(digits.get(..14).unwrap_or(""), "%Y%m%d%H%M%S") else { return 0 };
+        // New York (UTC−5; −4 in summer, ignored here) or China/Hong Kong (UTC+8).
+        let offset = if code.starts_with("us") { -5 } else { 8 };
+        t.and_utc().timestamp() - offset * 3600
+    }
+
+    pub fn fetch(symbol: &str, range: usize) -> Result<Quote, String> {
+        let code = code(symbol).ok_or_else(|| format!("{symbol} isn't available here"))?;
+        let f = fields(&get(&format!("https://qt.gtimg.cn/q={code}"))?);
+        if f.len() < 50 {
+            return Err("Symbol not found".into());
+        }
+        let num = |i: usize| f.get(i).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| *v != 0.0);
+        let price = num(3).ok_or("No price")?;
+        let us_hk = code.starts_with("us") || code.starts_with("hk");
+        let name = if us_hk { f[46].trim().to_string() } else { String::new() };
+        let points = history(&code, &f[2], range).unwrap_or_default();
+        let prev = if range == 0 { num(4) } else { points.first().copied() }.unwrap_or(price);
+        Ok(Quote {
+            name: if name.is_empty() { symbol.to_string() } else { name },
+            price,
+            prev,
+            currency: currency(&code).into(),
+            high: num(33),
+            low: num(34),
+            volume: num(6),
+            high52: if us_hk { num(48) } else { num(47) },
+            low52: if us_hk { num(49) } else { num(48) },
+            open: num(5),
+            at: timestamp(&f[30], &code),
+            points,
+        })
+    }
+
+    /// Closing prices for a range, oldest first. `exch` is the quote's
+    /// own code field ("AAPL.OQ", ".INX"), which US price history needs.
+    fn history(code: &str, exch: &str, range: usize) -> Result<Vec<f64>, String> {
+        if range == 0 {
+            // Today, minute by minute: "HHMM price volume".
+            let v: Value = serde_json::from_str(&get(&format!("https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={code}"))?).map_err(|e| e.to_string())?;
+            let rows = v["data"][code]["data"]["data"].as_array().cloned().unwrap_or_default();
+            let pts: Vec<f64> = rows.iter().filter_map(|r| r.as_str()?.split(' ').nth(1)?.parse().ok()).collect();
+            if pts.len() >= 2 {
+                return Ok(pts);
+            }
+            // Outside trading hours there may be a single point: show the week.
+            return history(code, exch, 1);
+        }
+        let (period, count) = [("day", 1), ("day", 6), ("day", 23), ("day", 127), ("week", 53), ("month", 61)][range];
+        let k = if code.starts_with("us") { format!("us{exch}") } else { code.to_string() };
+        let v: Value = serde_json::from_str(&get(&format!("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={k},{period},,,{count},qfq"))?)
+            .map_err(|e| e.to_string())?;
+        let data = v["data"].as_object().and_then(|o| o.values().next()).ok_or("No history")?;
+        let rows = data[format!("qfq{period}")].as_array().or(data[period].as_array()).cloned().unwrap_or_default();
+        // Rows: [date, open, close, high, low, volume].
+        Ok(rows.iter().filter_map(|r| r[2].as_str()?.parse().ok()).collect())
+    }
+
+    /// `v_hint="us~aapl.oq~Apple~apple~GP^hk~00700~腾讯控股~…"`.
+    pub fn search(q: &str) -> Result<Vec<Found>, String> {
+        let text = get(&format!("https://smartbox.gtimg.cn/s3/?v=2&q={}&t=all&c=1", encode(q)))?;
+        let body = text.split_once('"').map(|(_, b)| b).unwrap_or("").trim_end_matches(['"', ';', '\n']);
+        Ok(body.split('^').filter_map(parse_hint).take(10).collect())
+    }
+
+    pub fn parse_hint(entry: &str) -> Option<Found> {
+        let f: Vec<&str> = entry.split('~').collect();
+        let (market, code, name) = (*f.first()?, *f.get(1)?, unescape(f.get(2)?));
+        let (symbol, exchange) = match market {
+            "us" => (code.split('.').next()?.to_uppercase(), "US"),
+            "hk" => (format!("{:04}.HK", code.parse::<u32>().ok()?), "Hong Kong"),
+            "sh" => (format!("{code}.SS"), "Shanghai"),
+            "sz" => (format!("{code}.SZ"), "Shenzhen"),
+            _ => return None,
+        };
+        Some(Found { symbol, name, exchange: exchange.into() })
+    }
+
+    /// Decodes `\uXXXX` escapes.
+    fn unescape(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find("\\u") {
+            out.push_str(&rest[..i]);
+            match rest.get(i + 2..i + 6).and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
+                Some(c) => {
+                    out.push(c);
+                    rest = &rest[i + 6..];
+                }
+                None => {
+                    out.push_str("\\u");
+                    rest = &rest[i + 2..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
 }
 
 // --- charts ------------------------------------------------------------------
@@ -637,4 +832,48 @@ fn detail<'a>(app: &'a App, sym: &'a str) -> Element<'a, Message> {
         .padding([24, 16, 30, 16]),
     );
     widget::scrollable(col).height(Length::Fill).into()
+}
+
+#[cfg(test)]
+mod tencent_tests {
+    use super::tencent::*;
+
+    /// Live: quotes and charts (Yahoo, or Tencent if refused).
+    /// Run with `cargo test -- --ignored live_stocks`.
+    #[test]
+    #[ignore]
+    fn live_stocks() {
+        for (sym, range) in [("AAPL", 0), ("^GSPC", 2), ("0700.HK", 3), ("600519.SS", 4)] {
+            let q = super::fetch(sym, range).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            eprintln!("{sym}: {} {} {:.2} ({:+.2}%), {} points", q.name, q.currency, q.price, q.pct(), q.points.len());
+            assert!(q.price > 0.0 && q.points.len() >= 2, "{sym}");
+        }
+        let found = super::search("tencent").unwrap();
+        eprintln!("search: {:?}", found.iter().map(|f| &f.symbol).collect::<Vec<_>>());
+        assert!(!found.is_empty());
+    }
+
+    #[test]
+    fn yahoo_symbols_to_tencent_codes() {
+        assert_eq!(code("AAPL").as_deref(), Some("usAAPL"));
+        assert_eq!(code("brk-b").as_deref(), Some("usBRK.B"));
+        assert_eq!(code("0700.HK").as_deref(), Some("hk00700"));
+        assert_eq!(code("600519.SS").as_deref(), Some("sh600519"));
+        assert_eq!(code("000858.SZ").as_deref(), Some("sz000858"));
+        assert_eq!(code("^GSPC").as_deref(), Some("usINX"));
+        assert_eq!(code("^HSI").as_deref(), Some("hkHSI"));
+        assert_eq!(code("^FTSE"), None);
+        assert_eq!(code("BMW.DE"), None);
+    }
+
+    #[test]
+    fn parses_quote_fields_and_search_hints() {
+        let f = fields("v_usAAPL=\"200~x~AAPL.OQ~346.85~350.95~349.49\";\n");
+        assert_eq!(f[2], "AAPL.OQ");
+        assert_eq!(f[3], "346.85");
+        let h = parse_hint(r"hk~00700~腾讯控股~txkg~GP").unwrap();
+        assert_eq!((h.symbol.as_str(), h.name.as_str(), h.exchange.as_str()), ("0700.HK", "腾讯控股", "Hong Kong"));
+        assert_eq!(parse_hint("us~aapl.oq~Apple~apple~GP").unwrap().symbol, "AAPL");
+        assert!(parse_hint("jj~000001~x").is_none());
+    }
 }

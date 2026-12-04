@@ -22,6 +22,7 @@ pub enum Page {
     Battery,
     Focus,
     General,
+    DateTime,
     SoftwareUpdate,
     Storage,
     Accessibility,
@@ -41,6 +42,7 @@ impl Page {
             Page::Battery => "Battery",
             Page::Focus => "Focus",
             Page::General => "General",
+            Page::DateTime => "Date & Time",
             Page::SoftwareUpdate => "Software Update",
             Page::Storage => "Storage",
             Page::Accessibility => "Accessibility",
@@ -61,6 +63,7 @@ impl Page {
             Page::Battery => "charge power percentage",
             Page::Focus => "do not disturb dnd silence notifications",
             Page::General => "about update storage",
+            Page::DateTime => "time zone timezone clock automatic ntp date",
             Page::SoftwareUpdate => "version upgrade",
             Page::Storage => "disk space data photos notes",
             Page::Accessibility => "touches gestures help",
@@ -80,6 +83,7 @@ impl Page {
             Page::Battery => (icons::BATTERY, |p| p.green),
             Page::Focus => (icons::MOON, |p| p.indigo),
             Page::General => (icons::GEAR, |p| p.gray),
+            Page::DateTime => (CLOCK, |p| p.blue),
             Page::SoftwareUpdate => (icons::UPDATE, |p| p.gray),
             Page::Storage => (icons::STORAGE, |p| p.gray),
             Page::Accessibility => (icons::ACCESS, |p| p.blue),
@@ -91,11 +95,12 @@ impl Page {
         }
     }
 
-    const ALL: [Page; 14] = [
+    const ALL: [Page; 15] = [
         Page::Wifi,
         Page::Bluetooth,
         Page::Battery,
         Page::General,
+        Page::DateTime,
         Page::About,
         Page::SoftwareUpdate,
         Page::Storage,
@@ -125,6 +130,11 @@ pub enum SetMsg {
     Query(String),
     Wallpaper(usize),
     Scope(usize),
+    /// Date & Time: automatic time on/off.
+    TimeAuto(bool),
+    /// Open (Some) or close (None) the time zone list, or type in it.
+    ZoneQuery(Option<String>),
+    Zone(String),
 }
 
 pub struct Storage {
@@ -142,11 +152,69 @@ pub struct SettingsState {
     pub battery: Option<(f32, bool)>,
     pub search_scopes: [bool; 5],
     pub storage: Option<Storage>,
+    pub time: TimeInfo,
+    /// Choosing a time zone: the search text.
+    pub zone_query: Option<String>,
+}
+
+/// The system clock settings (systemd's timedated, on Linux).
+#[derive(Debug, Clone, Default)]
+pub struct TimeInfo {
+    /// timedatectl is there, so the zone and automatic time can be changed.
+    pub managed: bool,
+    pub zone: String,
+    pub ntp: bool,
+    pub zones: Vec<String>,
+    pub error: Option<String>,
+}
+
+const CLOCK: &str = r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>"#;
+
+fn timedatectl(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("timedatectl").args(args).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+impl TimeInfo {
+    fn read(zones: Vec<String>) -> Self {
+        match timedatectl(&["show", "-p", "Timezone", "--value"]) {
+            Ok(zone) => {
+                let ntp = timedatectl(&["show", "-p", "NTP", "--value"]).is_ok_and(|v| v == "yes");
+                let zones = if zones.is_empty() {
+                    timedatectl(&["list-timezones"]).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+                } else {
+                    zones
+                };
+                TimeInfo { managed: true, zone, ntp, zones, error: None }
+            }
+            Err(_) => TimeInfo::default(),
+        }
+    }
+}
+
+/// "Asia/Ho_Chi_Minh" → ("Ho Chi Minh", "Asia").
+fn zone_parts(z: &str) -> (String, String) {
+    match z.rsplit_once('/') {
+        Some((region, city)) => (city.replace('_', " "), region.replace('_', " ")),
+        None => (z.replace('_', " "), String::new()),
+    }
 }
 
 impl SettingsState {
     pub fn new() -> Self {
-        let mut s = Self { stack: Vec::new(), query: String::new(), battery: None, search_scopes: [true; 5], storage: None };
+        let mut s = Self {
+            stack: Vec::new(),
+            query: String::new(),
+            battery: None,
+            search_scopes: [true; 5],
+            storage: None,
+            time: TimeInfo::default(),
+            zone_query: None,
+        };
         s.refresh_battery();
         s
     }
@@ -255,6 +323,13 @@ impl App {
                 if page == Page::Battery {
                     s.refresh_battery();
                 }
+                if page == Page::DateTime {
+                    s.time = TimeInfo::read(std::mem::take(&mut s.time.zones));
+                    s.zone_query = None;
+                }
+                if page == Page::Wifi {
+                    crate::net::send(crate::net::Cmd::Scan);
+                }
                 s.stack.push(page);
                 s.query.clear();
             }
@@ -267,6 +342,18 @@ impl App {
                 save_wallpaper(i);
             }
             SetMsg::Scope(i) => s.search_scopes[i] = !s.search_scopes[i],
+            SetMsg::TimeAuto(on) => {
+                let r = timedatectl(&["set-ntp", if on { "true" } else { "false" }]);
+                s.time = TimeInfo::read(std::mem::take(&mut s.time.zones));
+                s.time.error = r.err();
+            }
+            SetMsg::ZoneQuery(q) => s.zone_query = q,
+            SetMsg::Zone(z) => {
+                let r = timedatectl(&["set-timezone", &z]);
+                s.time = TimeInfo::read(std::mem::take(&mut s.time.zones));
+                s.time.error = r.err();
+                s.zone_query = None;
+            }
         }
     }
 
@@ -280,17 +367,27 @@ fn open(page: Page) -> Message {
 }
 
 /// A row that opens a subpage, with its coloured icon and an optional value.
+/// Settings rows use bigger text and icons than the iOS defaults, to be
+/// easy to read and hit on the phone.
+fn label<'a>(p: &Palette, s: impl Into<std::borrow::Cow<'a, str>> + 'a) -> Element<'a, Message> {
+    t(s, 20.0, Weight::Normal, p.label)
+}
+
+fn row_icon<'a>(glyph: &str, bg: Color) -> Element<'a, Message> {
+    container(icons::icon(glyph, Color::WHITE, 23.0)).center(Length::Fixed(36.0)).class(ios::solid(bg, 9.0)).into()
+}
+
 fn page_cell<'a>(p: &Palette, page: Page, value: Option<String>) -> ios::Cell<'a> {
     let (glyph, color) = page.glyph();
-    let mut c = ios::cell(ios::body(p, page.title())).icon(ios::row_icon(glyph, color(p))).chevron().on_press(open(page));
+    let mut c = ios::cell(label(p, page.title())).icon(row_icon(glyph, color(p))).chevron().on_press(open(page));
     if let Some(v) = value {
-        c = c.trailing(t(v, 17.0, Weight::Normal, p.secondary));
+        c = c.trailing(t(v, 19.0, Weight::Normal, p.secondary));
     }
     c
 }
 
 fn value_cell<'a>(p: &Palette, title: &'a str, value: String) -> ios::Cell<'a> {
-    ios::cell(ios::body(p, title)).trailing(t(value, 17.0, Weight::Normal, p.secondary))
+    ios::cell(label(p, title)).trailing(t(value, 19.0, Weight::Normal, p.secondary))
 }
 
 fn battery_text(app: &App) -> Option<String> {
@@ -309,7 +406,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .on_press(Message::Settings(SetMsg::Back));
     let title = app.settings.stack.last().map(|pg| pg.title()).unwrap_or("");
     let header = stack![
-        container(t(title, 17.0, Weight::Semibold, p.label)).center_x(Length::Fill).center_y(Length::Fixed(52.0)),
+        container(t(title, 20.0, Weight::Semibold, p.label)).center_x(Length::Fill).center_y(Length::Fixed(52.0)),
         container(back).padding([4, 16]),
     ];
     column![header, widget::scrollable(container(body).padding([12, 0, 40, 0])).height(Length::Fill)].into()
@@ -348,7 +445,7 @@ fn root<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
             .map(|pg| page_cell(p, *pg, None))
             .collect();
         content = content.push(if hits.is_empty() {
-            container(t("No Results", 17.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into()
+            container(t("No Results", 19.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into()
         } else {
             ios::section(p, None, hits, None)
         });
@@ -381,13 +478,24 @@ fn root<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
         content = content.push(ios::section(p, None, vec![profile], None));
 
         let connectivity = vec![
-            ios::cell(ios::body(p, "Airplane Mode"))
-                .icon(ios::row_icon(icons::AIRPLANE, p.orange))
+            ios::cell(label(p, "Airplane Mode"))
+                .icon(row_icon(icons::AIRPLANE, p.orange))
                 .trailing(ios::switch(p, app.airplane, Message::Toggle(Qs::Airplane))),
-            page_cell(p, Page::Wifi, Some(if app.wifi { "Connected".into() } else { "Off".into() })),
+            page_cell(p, Page::Wifi, Some(app.wifi_label())),
+        ];
+        let mut connectivity = connectivity;
+        if app.net.status.managed {
+            let on = app.net.status.data_on && !app.airplane;
+            connectivity.push(
+                ios::cell(label(p, "Mobile Data"))
+                    .icon(row_icon(icons::CELLULAR, p.green))
+                    .trailing(ios::switch(p, on, Message::Net(crate::net::NetMsg::Data(!on)))),
+            );
+        }
+        connectivity.extend([
             page_cell(p, Page::Bluetooth, Some(if app.bluetooth { "On".into() } else { "Off".into() })),
             page_cell(p, Page::Battery, battery_text(app)),
-        ];
+        ]);
         content = content.push(ios::section(p, None, connectivity, None));
         let system = [Page::General, Page::Accessibility, Page::Appearance, Page::Display, Page::Search, Page::Wallpaper]
             .into_iter()
@@ -399,7 +507,7 @@ fn root<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
         content = content.push(ios::section(
             p,
             None,
-            vec![ios::cell(ios::t("Lock Screen", 17.0, Weight::Normal, p.red)).icon(ios::row_icon(icons::LOCK, p.red)).on_press(Message::Lock)],
+            vec![ios::cell(ios::t("Lock Screen", 20.0, Weight::Normal, p.red)).icon(row_icon(icons::LOCK, p.red)).on_press(Message::Lock)],
             None,
         ));
     }
@@ -430,16 +538,9 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
     match page {
         Page::General => col(vec![
             ios::section(p, None, vec![page_cell(p, Page::About, None), page_cell(p, Page::SoftwareUpdate, None), page_cell(p, Page::Storage, None)], None),
-            ios::section(
-                p,
-                None,
-                vec![
-                    value_cell(p, "Date & Time", app.now.format("%-d %b %Y, %H:%M").to_string()),
-                    value_cell(p, "Time Zone", app.now.format("UTC%:z").to_string()),
-                ],
-                Some("Date and time come from this computer."),
-            ),
+            ios::section(p, None, vec![page_cell(p, Page::DateTime, Some(app.now.format("%H:%M").to_string()))], None),
         ]),
+        Page::DateTime => col(date_time_page(app, p)),
         Page::About => {
             let display = format!("{:.0} × {:.0}", app.size.width, app.size.height);
             let photos = dir_size(&std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join("Pictures/cos-mobile")).0;
@@ -497,7 +598,7 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
                 col(vec![
                     container(
                         column![
-                            row![t("Disk", 17.0, Weight::Semibold, p.label), widget::space::horizontal(), t(format!("{} of {} used", bytes(used), bytes(st.total)), 15.0, Weight::Normal, p.secondary)],
+                            row![t("Disk", 20.0, Weight::Semibold, p.label), widget::space::horizontal(), t(format!("{} of {} used", bytes(used), bytes(st.total)), 15.0, Weight::Normal, p.secondary)],
                             bar,
                         ]
                         .spacing(10),
@@ -509,7 +610,7 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
                         p,
                         Some("COSMIC Mobile"),
                         vec![
-                            ios::cell(ios::body(p, "Photos")).icon(icons::app_icon(AppKind::Photos, 29.0)).trailing(t(if st.photos.0 == 0 { "None".to_string() } else { format!("{} · {}", st.photos.0, bytes(st.photos.1)) }, 17.0, Weight::Normal, p.secondary)),
+                            ios::cell(label(p, "Photos")).icon(icons::app_icon(AppKind::Photos, 36.0)).trailing(t(if st.photos.0 == 0 { "None".to_string() } else { format!("{} · {}", st.photos.0, bytes(st.photos.1)) }, 19.0, Weight::Normal, p.secondary)),
                             value_cell(p, "App Data", bytes(st.app_data)),
                             value_cell(p, "Available", bytes(st.free)),
                         ],
@@ -517,15 +618,16 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
                     ),
                 ])
             }
-            None => container(t("Couldn't read disk usage.", 17.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into(),
+            None => container(t("Couldn't read disk usage.", 19.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into(),
         },
+        Page::Wifi if app.net.status.managed => col(wifi_page(app, p)),
         Page::Wifi => col(vec![
-            ios::section(p, None, vec![ios::cell(ios::body(p, "Wi-Fi")).trailing(ios::switch(p, app.wifi, Message::Toggle(Qs::Wifi)))], None),
+            ios::section(p, None, vec![ios::cell(label(p, "Wi-Fi")).trailing(ios::switch(p, app.wifi, Message::Toggle(Qs::Wifi)))], None),
             if app.wifi {
                 ios::section(
                     p,
                     None,
-                    vec![ios::cell(ios::body(p, "This computer's network")).icon(icons::icon(icons::CHECK, p.blue, 20.0)).trailing(icons::icon(icons::WIFI, p.label, 20.0))],
+                    vec![ios::cell(label(p, "This computer's network")).icon(icons::icon(icons::CHECK, p.blue, 20.0)).trailing(icons::icon(icons::WIFI, p.label, 20.0))],
                     Some("The shell uses this computer's network connection; this switch only changes the status bar."),
                 )
             } else {
@@ -535,7 +637,7 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
         Page::Bluetooth => ios::section(
             p,
             None,
-            vec![ios::cell(ios::body(p, "Bluetooth")).trailing(ios::switch(p, app.bluetooth, Message::Toggle(Qs::Bluetooth)))],
+            vec![ios::cell(label(p, "Bluetooth")).trailing(ios::switch(p, app.bluetooth, Message::Toggle(Qs::Bluetooth)))],
             Some("Bluetooth here is a status indicator; devices are managed by the host system."),
         ),
         Page::Battery => match app.settings.battery {
@@ -546,9 +648,9 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
                     container(
                         column![
                             row![
-                                t("Battery Level", 17.0, Weight::Semibold, p.label),
+                                t("Battery Level", 20.0, Weight::Semibold, p.label),
                                 widget::space::horizontal(),
-                                t(format!("{:.0}%", level * 100.0), 17.0, Weight::Semibold, p.label)
+                                t(format!("{:.0}%", level * 100.0), 20.0, Weight::Semibold, p.label)
                             ],
                             container(container(widget::space::horizontal()).width(Length::Fixed(bar_w * level)).height(Length::Fixed(14.0)).class(ios::solid(color, 4.0)))
                                 .width(Length::Fixed(bar_w))
@@ -563,18 +665,18 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
                     container(t("Read from this computer's battery.", 13.0, Weight::Normal, p.secondary)).padding([0, 32]).into(),
                 ])
             }
-            None => container(t("This computer has no battery.", 17.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into(),
+            None => container(t("This computer has no battery.", 19.0, Weight::Normal, p.secondary)).center_x(Length::Fill).padding(30).into(),
         },
         Page::Focus => ios::section(
             p,
             None,
-            vec![ios::cell(ios::body(p, "Do Not Disturb")).icon(ios::row_icon(icons::MOON, p.indigo)).trailing(ios::switch(p, app.dnd, Message::Toggle(Qs::Dnd)))],
+            vec![ios::cell(label(p, "Do Not Disturb")).icon(row_icon(icons::MOON, p.indigo)).trailing(ios::switch(p, app.dnd, Message::Toggle(Qs::Dnd)))],
             Some("Silences notifications. Also in Control Center."),
         ),
         Page::Accessibility => ios::section(
             p,
             Some("Touch"),
-            vec![ios::cell(ios::body(p, "Show Touches")).icon(ios::row_icon(icons::TOUCH, p.pink)).trailing(ios::switch(p, app.show_touches, Message::Toggle(Qs::Touches)))],
+            vec![ios::cell(label(p, "Show Touches")).icon(row_icon(icons::TOUCH, p.pink)).trailing(ios::switch(p, app.show_touches, Message::Toggle(Qs::Touches)))],
             Some(
                 "Swipe up from the bottom to go home; pause for open apps. Pull down at the top right for Control Center, \
                  top left for notifications. Swipe from the left edge to go back. Three fingers left/right switch apps.\n\n\
@@ -698,7 +800,7 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
             SEARCH_SCOPES
                 .iter()
                 .enumerate()
-                .map(|(i, name)| ios::cell(ios::body(p, *name)).trailing(ios::switch(p, app.settings.search_scopes[i], Message::Settings(SetMsg::Scope(i)))))
+                .map(|(i, name)| ios::cell(label(p, *name)).trailing(ios::switch(p, app.settings.search_scopes[i], Message::Settings(SetMsg::Scope(i)))))
                 .collect(),
             Some("Choose what appears when you search from the home screen."),
         ),
@@ -726,7 +828,7 @@ fn page_view<'a>(app: &'a App, p: &Palette, page: Page) -> Element<'a, Message> 
             None,
             app.all_apps()
                 .into_iter()
-                .map(|k| ios::cell(ios::body(p, k.name())).icon(icons::app_icon(k, 29.0)).chevron().on_press(Message::Launch(k)))
+                .map(|k| ios::cell(label(p, k.name())).icon(icons::app_icon(k, 36.0)).chevron().on_press(Message::Launch(k)))
                 .collect(),
             Some("Tap an app to open it. Add or remove apps in the App Store."),
         ),
@@ -753,4 +855,175 @@ fn swatch(c: Color, selected: bool, ring: Color) -> button::Style {
         s.border_color = ring;
     }
     s
+}
+
+/// Settings ▸ Wi-Fi when NetworkManager runs the phone's Wi-Fi.
+fn wifi_page<'a>(app: &'a App, p: &Palette) -> Vec<Element<'a, Message>> {
+    use crate::net::NetMsg;
+    let n = &app.net;
+    let st = &n.status;
+    let net = |m: NetMsg| Message::Net(m);
+    let mut top = vec![ios::cell(label(p, "Wi-Fi")).trailing(ios::switch(p, st.wifi_on, Message::Toggle(Qs::Wifi)))];
+    if let Some(w) = &st.wifi {
+        top.push(
+            ios::cell(label(p, w.ssid.clone()))
+                .icon(icons::icon(icons::CHECK, p.blue, 20.0))
+                .trailing(ios::link("Forget", p.red, net(NetMsg::Forget(w.ssid.clone())))),
+        );
+    }
+    let footer = if st.wifi_on { None } else { Some("Wi-Fi is off. Mobile data is used when it's on.") };
+    let mut out = vec![ios::section(p, None, top, footer)];
+
+    if let Some(ssid) = &n.asking {
+        let field = cosmic::widget::text_input("Password", &n.password)
+            .password()
+            .on_input(move |v| Message::Net(NetMsg::Password(v)))
+            .on_submit(|_| Message::Net(NetMsg::Join))
+            .width(Length::Fill);
+        let mut form = column![t(format!("Enter the password for “{ssid}”"), 15.0, Weight::Semibold, p.label)].spacing(8);
+        if n.enterprise {
+            form = form
+                .push(ios::segmented(p, &[("PEAP", net(NetMsg::Ttls(false))), ("TTLS", net(NetMsg::Ttls(true)))], n.ttls as usize))
+                .push(
+                    cosmic::widget::text_input("Username", &n.identity)
+                        .on_input(move |v| Message::Net(NetMsg::Identity(v)))
+                        .width(Length::Fill),
+                );
+        }
+        out.push(
+            container(
+                form.push(column![
+                    container(field).padding([4, 0]),
+                    row![
+                        ios::link("Cancel", p.blue, net(NetMsg::CancelJoin)),
+                        widget::space::horizontal(),
+                        ios::link("Join", p.blue, net(NetMsg::Join)),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(8))
+                .padding(14),
+            )
+            .class(ios::solid(p.cell, 10.0))
+            .into(),
+        );
+    }
+    if let Some(note) = &n.note {
+        let ok = note.starts_with("Connected");
+        out.push(container(t(note.clone(), 14.0, Weight::Normal, if ok { p.green } else { p.red })).padding([0, 16]).into());
+    }
+    if st.wifi_on {
+        let cells: Vec<ios::Cell<'a>> = st
+            .networks
+            .iter()
+            .filter(|w| !w.active)
+            .map(|w| {
+                let mut trailing = row![].spacing(8).align_y(Alignment::Center);
+                if n.joining.as_deref() == Some(w.ssid.as_str()) {
+                    trailing = trailing.push(t("Joining…", 15.0, Weight::Normal, p.secondary));
+                } else if w.known {
+                    trailing = trailing.push(t("Saved", 15.0, Weight::Normal, p.secondary));
+                }
+                if w.secure {
+                    trailing = trailing.push(icons::icon(icons::LOCK, p.secondary, 15.0));
+                }
+                trailing = trailing.push(t(format!("{}%", w.signal), 13.0, Weight::Normal, p.tertiary));
+                ios::cell(label(p, w.ssid.clone())).trailing(trailing.into()).on_press(net(NetMsg::Choose(w.ssid.clone())))
+            })
+            .collect();
+        if cells.is_empty() {
+            out.push(container(t("Looking for networks…", 15.0, Weight::Normal, p.secondary)).padding([0, 32]).into());
+        } else {
+            out.push(ios::section(p, Some("Networks"), cells, Some("Enterprise (802.1X) networks ask for a username too. Their server certificate isn't checked.")));
+        }
+    }
+    out
+}
+
+/// Settings ▸ General ▸ Date & Time.
+fn date_time_page<'a>(app: &'a App, p: &Palette) -> Vec<Element<'a, Message>> {
+    let s = &app.settings;
+    let tm = &s.time;
+    let set = |m: SetMsg| Message::Settings(m);
+    if !tm.managed {
+        return vec![ios::section(
+            p,
+            None,
+            vec![
+                value_cell(p, "Date", app.now.format("%-d %B %Y").to_string()),
+                value_cell(p, "Time", app.now.format("%H:%M").to_string()),
+                value_cell(p, "Time Zone", app.now.format("UTC%:z").to_string()),
+            ],
+            Some("Date, time and time zone come from this computer."),
+        )];
+    }
+    // Choosing a time zone.
+    if let Some(q) = &s.zone_query {
+        let field = cosmic::widget::search_input("Search", q.as_str())
+            .on_input(|v| Message::Settings(SetMsg::ZoneQuery(Some(v))))
+            .on_clear(Message::Settings(SetMsg::ZoneQuery(Some(String::new()))));
+        let ql = q.trim().to_lowercase().replace(' ', "_");
+        let cells: Vec<ios::Cell<'a>> = tm
+            .zones
+            .iter()
+            .filter(|z| ql.is_empty() || z.to_lowercase().contains(&ql))
+            .take(60)
+            .map(|z| {
+                let (city, region) = zone_parts(z);
+                let mut c = ios::cell(label(p, city)).on_press(set(SetMsg::Zone(z.clone())));
+                c = if *z == tm.zone { c.trailing(icons::icon(icons::CHECK, p.blue, 20.0)) } else { c.trailing(t(region, 15.0, Weight::Normal, p.secondary)) };
+                c
+            })
+            .collect();
+        let mut out = vec![
+            row![container(field).width(Length::Fill), ios::link("Cancel", p.blue, set(SetMsg::ZoneQuery(None)))]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .padding([0, 16])
+                .into(),
+        ];
+        out.push(if cells.is_empty() {
+            container(t("No matching time zones.", 17.0, Weight::Normal, p.secondary)).padding([0, 32]).into()
+        } else {
+            ios::section(p, None, cells, None)
+        });
+        return out;
+    }
+    let (city, region) = zone_parts(&tm.zone);
+    let zone_label = if region.is_empty() { city } else { format!("{city}, {region}") };
+    let mut out = vec![
+        ios::section(
+            p,
+            None,
+            vec![ios::cell(label(p, "Set Automatically")).trailing(ios::switch(p, tm.ntp, set(SetMsg::TimeAuto(!tm.ntp))))],
+            Some("Sets the clock from the internet."),
+        ),
+        ios::section(
+            p,
+            None,
+            vec![
+                ios::cell(label(p, "Time Zone"))
+                    .trailing(t(zone_label, 19.0, Weight::Normal, p.secondary))
+                    .chevron()
+                    .on_press(set(SetMsg::ZoneQuery(Some(String::new())))),
+                value_cell(p, "Date", app.now.format("%-d %B %Y").to_string()),
+                value_cell(p, "Time", app.now.format("%H:%M").to_string()),
+            ],
+            Some(if tm.ntp { "" } else { "Set the time with timedatectl set-time, or turn on Set Automatically." }),
+        ),
+    ];
+    if let Some(e) = &tm.error {
+        out.push(container(t(e.clone(), 15.0, Weight::Normal, p.red)).padding([0, 32]).into());
+    }
+    out
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn zone_names() {
+        assert_eq!(super::zone_parts("Asia/Singapore"), ("Singapore".into(), "Asia".into()));
+        assert_eq!(super::zone_parts("America/Argentina/Buenos_Aires"), ("Buenos Aires".into(), "America/Argentina".into()));
+        assert_eq!(super::zone_parts("UTC"), ("UTC".into(), String::new()));
+    }
 }
