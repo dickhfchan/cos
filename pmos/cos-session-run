@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs inside phoc (see cos-session). The session ends when this exits,
+# which returns to the login screen.
+
+# Sound: Phosh's session starts PulseAudio from its autostart; postmarketOS
+# routes call audio through it (callaudiod).
+pulseaudio --start --log-target=syslog
+
+# The on-screen keyboard: it appears when a text field is focused.
+/usr/bin/phosh-osk-stevia --allow-replacement &
+
+# If cos crashes, start it again, up to 5 times within a minute. The last
+# crash's log is kept in $XDG_RUNTIME_DIR/cos-crash.log.
+crashes=0
+since=$(date +%s)
+while :; do
+    /usr/local/bin/cos >"$XDG_RUNTIME_DIR/cos.log" 2>&1 && break
+    now=$(date +%s)
+    if [ $((now - since)) -gt 60 ]; then crashes=0; since=$now; fi
+    crashes=$((crashes + 1))
+    cp "$XDG_RUNTIME_DIR/cos.log" "$XDG_RUNTIME_DIR/cos-crash.log"
+    [ "$crashes" -ge 5 ] && break
+done

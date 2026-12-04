@@ -91,6 +91,9 @@ pub enum Gesture {
 pub struct Config {
     /// Width of the band along each edge that starts an edge swipe.
     pub edge_zone: f32,
+    /// The bottom band (swipe up for home) is wider: a thumb starting on
+    /// the bezel first touches the screen some way in.
+    pub bottom_zone: f32,
     /// Movement before a touch stops being a tap.
     pub slop: f32,
     pub long_press: Duration,
@@ -102,6 +105,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             edge_zone: 22.0,
+            bottom_zone: 50.0,
             slop: 10.0,
             long_press: Duration::from_millis(480),
             tap_max: Duration::from_millis(350),
@@ -186,7 +190,9 @@ impl Recognizer {
     /// When a timer should fire `tick` (for long-press), if any.
     pub fn next_deadline(&self) -> Option<Instant> {
         match (self.active, self.seq_start) {
-            (Some(Active::Pending), Some(t)) if self.fingers.len() == 1 && self.max_fingers == 1 => {
+            (Some(Active::Pending), Some(t))
+                if self.fingers.len() == 1 && self.max_fingers == 1 && self.edge_candidate != Some(Edge::Bottom) =>
+            {
                 Some(t + self.cfg.long_press)
             }
             _ => None,
@@ -202,7 +208,7 @@ impl Recognizer {
         // Prefer top/bottom over the sides in the corners: system bars live there.
         if p.y <= z {
             Some(Edge::Top)
-        } else if p.y >= h - z {
+        } else if z >= 0.0 && p.y >= h - self.cfg.bottom_zone.max(z) {
             Some(Edge::Bottom)
         } else if p.x <= z {
             Some(Edge::Left)
@@ -258,6 +264,11 @@ impl Recognizer {
 
     fn push_sample(&mut self, now: Instant) {
         let c = self.centroid();
+        // A touchscreen repeats the last position when the finger lifts;
+        // counting that would make every flick look like it stopped.
+        if self.samples.last().is_some_and(|&(_, last)| last.dist(c) < 0.5) {
+            return;
+        }
         self.samples.push((now, c));
         let cutoff = Duration::from_millis(250);
         self.samples.retain(|(t, _)| now.duration_since(*t) <= cutoff);
@@ -376,7 +387,9 @@ impl Recognizer {
                             Edge::Left => d.x,
                             Edge::Right => -d.x,
                         };
-                        if inward > self.cfg.slop {
+                        // Swipe up for home starts tracking a little sooner.
+                        let need = if edge == Edge::Bottom { self.cfg.slop * 0.4 } else { self.cfg.slop };
+                        if inward > need {
                             self.active = Some(Active::Edge(edge));
                             out.push(Gesture::EdgeSwipe {
                                 edge,
@@ -655,6 +668,29 @@ mod tests {
         assert_eq!(translation.y, -195.0);
         let g = r.up(1, Pt::new(200., 600.), ms(t, 48));
         assert!(matches!(g[0], Gesture::EdgeSwipe { phase: Phase::Ended, .. }));
+    }
+
+    #[test]
+    fn flick_keeps_its_speed_when_the_finger_lifts() {
+        // The lift repeats the last position some ms later, as touchscreens do.
+        let (mut r, t) = rec();
+        r.down(1, Pt::new(200., 790.), t);
+        r.moved(1, Pt::new(200., 760.), ms(t, 16));
+        r.moved(1, Pt::new(200., 700.), ms(t, 32));
+        r.moved(1, Pt::new(200., 640.), ms(t, 48));
+        let g = r.up(1, Pt::new(200., 640.), ms(t, 90));
+        let Gesture::EdgeSwipe { phase: Phase::Ended, velocity, .. } = g[0] else { panic!("{g:?}") };
+        assert!(velocity.y < -2000.0, "{velocity:?}");
+    }
+
+    #[test]
+    fn resting_at_the_bottom_edge_is_not_a_long_press() {
+        let (mut r, t) = rec();
+        // 30pt above the bottom: inside the wider bottom band.
+        r.down(1, Pt::new(200., 770.), t);
+        assert!(r.tick(ms(t, 600)).is_empty());
+        let g = r.moved(1, Pt::new(200., 700.), ms(t, 700));
+        assert!(matches!(g[0], Gesture::EdgeSwipe { edge: Edge::Bottom, phase: Phase::Began, .. }));
     }
 
     #[test]

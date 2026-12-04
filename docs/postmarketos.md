@@ -28,23 +28,60 @@ You need a Linux computer, or a Linux VM. pmbootstrap doesn't run on macOS.
    start fastboot. On the computer, run `fastboot oem unlock` and confirm on
    the phone.
 3. **Build the image** with
-   [pmbootstrap](https://wiki.postmarketos.org/wiki/Pmbootstrap):
+   [pmbootstrap](https://wiki.postmarketos.org/wiki/Pmbootstrap). We used
+   pmbootstrap 3.13 and the v26.06 release (Alpine 3.24):
 
    ```sh
-   pmbootstrap init        # vendor: oneplus, device: fajita, UI: phosh
+   pmbootstrap init        # vendor: oneplus, device: fajita, UI: phosh, channel: v26.06
    pmbootstrap install
    ```
 
-4. **Flash it.** Put the phone in fastboot, then run:
+4. **Update the phone's firmware to OxygenOS 11.** The mainline kernel
+   needs the OxygenOS 11 modem, DSP and Bluetooth firmware. With older
+   firmware the phone stops at the boot logo.
+   - Download the OxygenOS 11.1.2.2 full OTA for the 6T and extract
+     `payload.bin` with
+     [payload-dumper-go](https://github.com/ssut/payload-dumper-go).
+   - In fastboot, flash each firmware image to **both slots by name**.
+     `--slot=all` fails for these partitions. Do this for `aop`,
+     `bluetooth`, `cmnlib`, `cmnlib64`, `devcfg`, `dsp`, `fw_4j1ed`,
+     `fw_4u1ea`, `hyp`, `keymaster`, `LOGO`, `modem`, `oem_stanvbk`,
+     `qupfw`, `storsec`, `tz` and `xbl_config`. For example:
+
+     ```sh
+     fastboot flash modem_a modem.img
+     fastboot flash modem_b modem.img
+     ```
+
+   - The bootloader itself (`xbl`, `abl`) is on critical partitions,
+     which stay locked unless you run `fastboot flashing unlock_critical`.
+     We didn't need to update them.
+
+5. **Flash postmarketOS.** Put the phone in fastboot, then run:
 
    ```sh
    pmbootstrap flasher flash_rootfs
    pmbootstrap flasher flash_kernel
+   fastboot erase dtbo_b   # the slot you boot from; check with: fastboot getvar current-slot
    fastboot reboot
    ```
 
-5. Set up Wi-Fi in Phosh.
-6. **Test the phone.** Make a call (check you can hear each other), send and
+   **Erasing `dtbo` matters.** Otherwise the bootloader merges Android's
+   device-tree overlay into the mainline kernel's, and the phone shows
+   the OnePlus logo and drops back to fastboot.
+
+6. **Turn on mobile data.** postmarketOS registers on the network (the
+   `ims` connection you may see is only for voice over 4G) but doesn't
+   create an internet connection. Add one with your carrier's APN, here
+   China Unicom's `3gnet`:
+
+   ```sh
+   sudo nmcli c add type gsm ifname "*" con-name "Mobile data" apn 3gnet connection.autoconnect yes
+   sudo nmcli c up "Mobile data"
+   ```
+
+   Set up Wi-Fi in Phosh's Settings as well, if you like.
+7. **Test the phone.** Make a call (check you can hear each other), send and
    receive a text, and use mobile data with Wi-Fi off. If calls connect but
    there's no sound, or 4G doesn't register, sort that out first, on the
    [device page](https://wiki.postmarketos.org/wiki/OnePlus_6_(oneplus-enchilada))
@@ -58,69 +95,74 @@ On a Mac (arm64, with [colima](https://github.com/abiosoft/colima)):
 ```sh
 colima start --arch aarch64
 scripts/build-pmos.sh
-colima stop
 ```
 
 The script builds an Alpine/musl aarch64 binary in a container and writes
-it to `./cos-aarch64`.
+it to `./cos-aarch64`. The first run installs the build tools and saves
+them in the `cos-pmos-builder` image, so later builds take a few minutes.
+
+The Browser's engine (Servo) is left out by default. `BROWSER=1
+scripts/build-pmos.sh` includes it: it builds in its own container, takes
+much longer, and writes `./cos-aarch64-browser`.
 
 ## 3. Install cos on the phone
 
 Connect the phone with USB. postmarketOS sets up USB networking, so the
 phone is at `172.16.42.1`. Use the user name you chose in `pmbootstrap
-init`:
+init`. Copy the binary into `pmos/` and run its installer on the phone:
 
 ```sh
-scp cos-aarch64 user@172.16.42.1:/tmp/cos
-ssh user@172.16.42.1
-sudo install -m755 /tmp/cos /usr/local/bin/cos
-sudo apk add cage font-inter font-noto font-noto-emoji
+cp cos-aarch64 pmos/cos
+scp -r pmos user@172.16.42.1:/tmp/pmos
+ssh user@172.16.42.1 sudo /tmp/pmos/install.sh
 ```
 
-`cage` is a minimal Wayland compositor that runs one app full screen; it's
-what cos runs inside. The fonts are for the icons and text: cos falls back
-from SF Pro to Inter and Noto.
+This installs:
+
+- `/usr/local/bin/cos`.
+- `cos-session`: a login session that runs cos full screen in phoc, which
+  is Phosh's compositor without the Phosh interface. It also starts
+  PulseAudio for call audio and the on-screen keyboard.
+- The phoc settings, which scale the 6T's 1080x2340 screen by 2.75, to
+  about 393x851 points.
+- `cos.desktop`, which puts cos on the login screen.
+
+Fonts: cos falls back from SF Pro to Inter and Noto. Install them with
+`sudo apk add font-inter font-noto font-noto-emoji`.
 
 ### Try it inside Phosh
 
-cos runs as an ordinary app first. From an SSH session on the phone:
+cos can run as an ordinary app first. Stop Phosh's Calls and Chatty, which
+also answer calls and pick up texts, then start cos from an SSH session:
 
 ```sh
-WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) cos
-```
-
-### Stop Phosh's phone apps
-
-Phosh's Calls app (`gnome-calls`) and Chatty also answer calls and pick up
-texts. Stop them starting so cos gets them:
-
-```sh
-mkdir -p ~/.config/autostart
-for f in org.gnome.Calls sm.puri.Chatty; do
-    printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$f" > ~/.config/autostart/$f.desktop
-done
+pkill -x gnome-calls; pkill -x chatty
+WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) /usr/local/bin/cos
 ```
 
 ### Make cos the interface
 
-Add a session that runs cos under cage, and make it the default:
+1. In Phosh, open the top panel, tap the power icon, then **Log Out**.
+2. On the login screen, open the session menu and pick **cos**.
+3. Enter your PIN.
 
-```sh
-sudo tee /usr/share/wayland-sessions/cos.desktop >/dev/null <<'X'
-[Desktop Entry]
-Name=cos
-Exec=cage -s -- /usr/local/bin/cos
-Type=Application
-X
-sudo tinydm-set-session -f -s /usr/share/wayland-sessions/cos.desktop
-sudo reboot
-```
+The login screen remembers the choice. Pick **Phosh** there to go back.
+Calls and Chatty only start in the Phosh session.
 
-To go back to Phosh:
+In the cos session:
 
-```sh
-sudo tinydm-set-session -f -s /usr/share/wayland-sessions/phosh.desktop
-```
+- If cos crashes, it restarts, up to 5 times a minute. The last crash's
+  log is in `/run/user/<uid>/cos-crash.log`; the current log is
+  `cos.log` next to it.
+- A short press of the power button does nothing: postmarketOS ignores it,
+  and cos doesn't lock or blank the screen yet. Holding it powers off.
+- To update cos, install the new binary and stop the running one. The
+  session starts the new one:
+
+  ```sh
+  sudo install -m755 /tmp/cos /usr/local/bin/cos
+  pkill -f '^/usr/local/bin/cos$'
+  ```
 
 ## What cos uses on the phone
 
@@ -135,7 +177,9 @@ sudo tinydm-set-session -f -s /usr/share/wayland-sessions/phosh.desktop
 
 Not done yet:
 
-- The mobile data switch (needs NetworkManager).
+- The mobile data switch (needs NetworkManager; set it up with `nmcli`
+  as in step 6).
+- Locking and blanking the screen with the power button.
 - MMS.
 - Ringtones and vibration.
 - Unlocking the SIM PIN.

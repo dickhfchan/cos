@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=cos
+Comment=cos phone interface
+Exec=/usr/local/bin/cos-session
+Type=Application
+DesktopNames=cos

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts cos as the phone's whole interface, in place of Phosh.
+# The phrog login screen lists it as "cos" (pmos/cos.desktop); pick Phosh
+# there to switch back.
+#
+# phoc is Phosh's compositor without the Phosh shell: it gives cos the
+# whole screen, scales it for the 6T's display (pmos/phoc.ini) and runs
+# the on-screen keyboard.
+export XDG_CURRENT_DESKTOP=cos XDG_SESSION_DESKTOP=cos XDG_SESSION_TYPE=wayland
+exec phoc -C /usr/local/share/cos/phoc.ini -E /usr/local/libexec/cos-session-run

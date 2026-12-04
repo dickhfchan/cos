@@ -827,7 +827,9 @@ impl App {
                 match phase {
                     Phase::Began => self.home_paused = false,
                     Phase::Changed => {
-                        if p > 0.1 && speed < 160.0 {
+                        // Only a near stop counts as a pause (for the app
+                        // switcher); a swipe that just slows down still goes home.
+                        if p > 0.2 && speed < 60.0 {
                             self.home_paused = true;
                         } else if speed > 500.0 {
                             self.home_paused = false;
@@ -838,7 +840,7 @@ impl App {
                 if phase.is_final() {
                     if phase == Phase::Cancelled {
                         self.app_t.to(1.0);
-                    } else if velocity.y < -900.0 || (p > 0.28 && !self.home_paused) {
+                    } else if velocity.y < -250.0 || (p > 0.08 && !self.home_paused) {
                         self.go_home();
                     } else if p > 0.08 && self.home_paused {
                         self.open_switcher();
@@ -1087,7 +1089,9 @@ impl cosmic::Application for App {
             sw_dismiss: 0.0,
             dark: true,
             accent: 0,
-            show_touches: true,
+            // Touch circles help with a mouse in the macOS simulator; a real
+            // touchscreen doesn't need them.
+            show_touches: cfg!(target_os = "macos"),
             wifi: true,
             bluetooth: true,
             airplane: false,
