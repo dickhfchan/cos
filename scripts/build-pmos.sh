@@ -35,15 +35,17 @@ docker exec "$name" apk add -q rust cargo pkgconf build-base clang-dev linux-hea
     expat-dev libinput-dev eudev-dev git
 if [ "$browser" = 1 ]; then
     # What Servo's SpiderMonkey (mozjs) build needs.
-    docker exec "$name" apk add -q python3 m4 llvm-dev clang-static \
+    docker exec "$name" apk add -q bash python3 m4 llvm llvm-dev lld clang-static \
         zlib-dev libffi-dev openssl-dev perl gn ninja-build cmake
 fi
-docker commit "$name" "cos-pmos-builder:$alpine" >/dev/null
+docker commit "$name" "cos-pmos-builder:$alpine" >/dev/null 2>&1 || true
 docker exec "$name" mkdir -p /build
 # Only tracked and new (not ignored) files: the source, not target/.
 { git ls-files; git ls-files --others --exclude-standard; } | tar -cf - -T - | docker exec -i "$name" tar -xf - -C /build
 flags="--release --no-default-features --features camera"
-[ "$browser" = 1 ] && flags="--release"
+# SpiderMonkey's C++ needs about 2 GB per compile job: fewer jobs fit in an
+# 8 GB VM (JOBS overrides).
+[ "$browser" = 1 ] && flags="--release -j ${JOBS:-3}"
 if [ "${1:-}" = test ]; then
     docker exec -w /build -e CARGO_TARGET_DIR=/target "$name" cargo test $flags
 fi

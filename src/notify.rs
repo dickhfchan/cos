@@ -270,6 +270,7 @@ impl App {
                 let today = self.now.date_naive();
                 self.reminders.items.iter().filter(|r| !r.done && r.due.is_some_and(|d| d <= today)).count() as u32
             }
+            AppKind::Mail => self.mail.unread(),
             _ => 0,
         }
     }

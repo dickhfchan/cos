@@ -131,6 +131,28 @@ The WhatsApp icon runs the real Android WhatsApp through
 See [docs/waydroid-desktop.md](docs/waydroid-desktop.md) to set up a Linux
 desktop, or [docs/postmarketos.md](docs/postmarketos.md) for the phone.
 
+## Mail
+
+An email client over IMAP (reading) and SMTP (sending), in `src/mail.rs`.
+
+- **Accounts:** Gmail, iCloud Mail and Yahoo Mail are preset. **Other**
+  takes any provider's IMAP server (TLS, port 993) and SMTP server (TLS on
+  465, or STARTTLS on 587).
+- **Gmail, iCloud and Yahoo need an app password,** not the account
+  password. For Gmail, turn on 2-Step Verification, then make one at
+  myaccount.google.com/apppasswords.
+- **Inbox:** the newest 50 messages, with unread dots and previews. Open,
+  reply, write and delete. Deleting moves Gmail messages to the Bin.
+- **New mail** is checked every 3 minutes. It posts a notification and
+  badges the icon.
+- **Not yet:** other folders, attachments (listed by name only) and Google
+  or Microsoft sign-in (OAuth). Outlook.com needs Microsoft sign-in, so it
+  doesn't work yet.
+- The account is saved in `~/.config/cos-mobile/mail-account`, readable
+  only by you. The password is stored there in plain text.
+- `cargo test -- --ignored gmail` checks the connection to Gmail's servers
+  with a made-up account.
+
 ## Music, Weather, Camera, Notes and Reminders
 
 - **Music** plays mp3, m4a/AAC, FLAC, Ogg and WAV files from `~/Music`
@@ -273,6 +295,7 @@ natively with per-finger ids.
 | `src/browser_app.rs` | The Browser app's mobile UI and its messages |
 | `src/pim.rs` | Contacts, calls, messages and events: storage, state and updates |
 | `src/modem.rs` | The cellular modem: ModemManager/callaudiod over D-Bus on Linux, a simulated modem elsewhere; status, calls, SMS |
+| `src/mail.rs` | Mail: IMAP inbox, reading, replying and sending over SMTP |
 | `src/android.rs` | Android apps through Waydroid: WhatsApp (install the APK, launch) |
 | `src/pim_view.rs` | The Phone, Contacts, Messages and Calendar screens |
 | `src/music.rs` | Music: library scan, synthesized tracks, rodio playback, views |

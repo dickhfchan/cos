@@ -121,7 +121,7 @@ fn spacer(h: f32) -> Element<'static, Message> {
 pub fn root(app: &App) -> Element<'_, Message> {
     let mut layers: Vec<Element<'_, Message>> = vec![home_layer(app)];
 
-    if app.current.is_some() && app.app_t.v > 0.005 && app.switcher_t.v < 0.98 {
+    if app_layer_visible(app) {
         layers.push(app_layer(app));
     }
     if app.switcher_t.v > 0.01 {
@@ -780,6 +780,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Whether the open app is drawn full size or zooming (not only as a card).
+fn app_layer_visible(app: &App) -> bool {
+    app.current.is_some() && app.app_t.v > 0.005 && app.switcher_t.v < 0.98
+}
+
 fn app_layer(app: &App) -> Element<'_, Message> {
     let Some(kind) = app.current_app() else {
         return widget::space::horizontal().into();
@@ -807,6 +812,12 @@ fn app_layer(app: &App) -> Element<'_, Message> {
     card.into()
 }
 
+/// An app's card while the app itself is drawn by the app layer.
+fn card_placeholder(app: &App, kind: AppKind) -> Element<'_, Message> {
+    let bg = if dark_app(kind) { Color::BLACK } else { ios::palette(app).bg };
+    container(widget::space::horizontal()).width(Length::Fill).height(Length::Fill).class(fill(bg, 54.0)).into()
+}
+
 fn switcher_layer(app: &App) -> Element<'_, Message> {
     let (w, h) = (app.size.width, app.size.height);
     let tv = app.switcher_t.v.clamp(0.0, 1.0);
@@ -820,6 +831,11 @@ fn switcher_layer(app: &App) -> Element<'_, Message> {
             .into(),
     ];
     let top = app.card_top() + (1.0 - tv) * 90.0;
+    // While the open app zooms into or out of its card, the app layer draws
+    // it. Drawing it here too would put its widgets on screen twice, and
+    // libcosmic panics when a named widget (a text field with an Id)
+    // appears twice ("Downcast on stateless state").
+    let live = if app_layer_visible(app) { app.current } else { None };
     for (i, kind) in app.running.iter().enumerate() {
         let cx = app.card_x(i);
         if cx + cw < -w || cx - cw > 2.0 * w {
@@ -831,7 +847,7 @@ fn switcher_layer(app: &App) -> Element<'_, Message> {
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .height(Length::Fixed(40.0)),
-            transform(app_screen(app, *kind, 54.0))
+            transform(if live == Some(i) { card_placeholder(app, *kind) } else { app_screen(app, *kind, 54.0) })
                 .size(Length::Fixed(cw), Length::Fixed(ch))
                 .inner(Size::new(w, h))
                 .scale(scale)

@@ -148,6 +148,7 @@ pub enum Message {
     Android(crate::android::AndroidMsg),
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
+    Mail(crate::mail::MailMsg),
     Reminders(crate::reminders::RemMsg),
     Search(crate::search::SearchMsg),
     Settings(crate::settings::SetMsg),
@@ -260,6 +261,7 @@ pub struct App {
     pub android: crate::android::AndroidState,
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
+    pub mail: crate::mail::MailState,
     pub reminders: crate::reminders::RemState,
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
@@ -618,6 +620,9 @@ impl App {
         }
         if k == AppKind::WhatsApp {
             return self.android_open();
+        }
+        if k == AppKind::Mail {
+            return self.mail_open();
         }
         Task::none()
     }
@@ -1120,6 +1125,7 @@ impl cosmic::Application for App {
             android: Default::default(),
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
+            mail: crate::mail::MailState::new(),
             reminders: crate::reminders::RemState::new(),
             installed: Vec::new(),
             dock: Vec::new(),
@@ -1176,6 +1182,9 @@ impl cosmic::Application for App {
         ];
         subs.push(self.browser_subscription());
         subs.push(crate::modem::subscription().map(Message::Modem));
+        if self.mail.account.is_some() {
+            subs.push(cosmic::iced::time::every(crate::mail::POLL).map(|_| Message::Mail(crate::mail::MailMsg::Poll)));
+        }
         if self.animating()
             || self.apps.stopwatch_running()
             || self.browser_animating()
@@ -1331,6 +1340,7 @@ impl App {
             Message::Android(m) => return self.android_update(m),
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
+            Message::Mail(m) => return self.mail_update(m),
             Message::Reminders(m) => return self.reminders_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {

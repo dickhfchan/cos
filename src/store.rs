@@ -23,7 +23,7 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 16] = [
+pub const DEFAULT_HOME: [AppKind; 17] = [
     AppKind::Calendar,
     AppKind::Photos,
     AppKind::Camera,
@@ -40,6 +40,7 @@ pub const DEFAULT_HOME: [AppKind; 16] = [
     AppKind::Terminal,
     AppKind::TouchLab,
     AppKind::WhatsApp,
+    AppKind::Mail,
 ];
 
 /// Apps added after the first saved app lists existed: a list saved
@@ -166,6 +167,11 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Social",
             "Opens the real WhatsApp for Android. cos runs Android apps with Waydroid on Linux (the phone); save WhatsApp's APK in Downloads and cos installs it for you.",
         ),
+        AppKind::Mail => (
+            "Email, including Gmail",
+            "Productivity",
+            "Read, reply to and write email over IMAP and SMTP. Gmail, iCloud and Yahoo are set up for you (they need an app password); any other provider works with its server names.",
+        ),
         AppKind::Calendar => (
             "Your days at a glance",
             "Productivity",
@@ -192,6 +198,7 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Notes,
             AppKind::Reminders,
             AppKind::WhatsApp,
+            AppKind::Mail,
             AppKind::Phone,
             AppKind::Messages,
             AppKind::Browser,
