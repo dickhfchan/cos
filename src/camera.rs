@@ -549,8 +549,10 @@ impl App {
                 cam.message = Some(camera_name(cam.device));
             }
             CameraMsg::Review => {
-                if let Some((handle, _)) = &cam.last_photo {
-                    self.apps.photo = handle.clone();
+                if let Some((_, path)) = cam.last_photo.clone() {
+                    self.apps.photos_load();
+                    let i = self.apps.photos.iter().position(|p| *p == path);
+                    self.apps.photo_open(i);
                     self.launch(AppKind::Photos);
                 }
             }

@@ -31,16 +31,46 @@ pub struct Forecast {
     pub day: bool,
     pub wind: f32,
     pub humidity: f32,
-    /// Next 24 hours: (label, °C, code, is_day).
-    pub hours: Vec<(String, f32, u8, bool)>,
-    /// Next 10 days: (label, min, max, code).
-    pub days: Vec<(String, f32, f32, u8)>,
+    /// The next 24 hours, from the current one.
+    pub hours: Vec<Hour>,
+    /// Up to 10 days, from today.
+    pub days: Vec<Day>,
+    /// US AQI now, if the air-quality service answered.
+    pub aqi: Option<u16>,
     pub sunrise: String,
     pub sunset: String,
 }
 
 #[derive(Debug, Clone)]
+pub struct Hour {
+    /// "Now", or the hour ("14").
+    pub label: String,
+    /// Hour of the day, 0–23 (local to the city).
+    pub hour: u32,
+    pub temp: f32,
+    pub code: u8,
+    pub day: bool,
+    /// Chance of rain, %.
+    pub rain: Option<u8>,
+    /// km/h.
+    pub wind: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Day {
+    /// "Today", "Sat", …
+    pub label: String,
+    pub lo: f32,
+    pub hi: f32,
+    pub code: u8,
+    /// Highest chance of rain that day, %.
+    pub rain: Option<u8>,
+}
+
+#[derive(Debug, Clone)]
 pub enum WeatherMsg {
+    /// What the hourly row shows: temperature, chance of rain or wind.
+    Metric(Metric),
     Loaded(String, Result<Forecast, String>),
     Select(usize),
     List(bool),
@@ -52,7 +82,16 @@ pub enum WeatherMsg {
     Refresh,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Metric {
+    #[default]
+    Temperature,
+    Rain,
+    Wind,
+}
+
 pub struct WeatherState {
+    pub metric: Metric,
     pub cities: Vec<City>,
     /// Per city (keyed by name): the forecast or an error, and when.
     pub forecasts: Vec<(String, Result<Forecast, String>, Instant)>,
@@ -67,6 +106,7 @@ pub struct WeatherState {
 impl WeatherState {
     pub fn new() -> Self {
         Self {
+            metric: Metric::Temperature,
             cities: load_cities(),
             forecasts: Vec::new(),
             selected: 0,
@@ -100,6 +140,7 @@ fn load_cities() -> Vec<City> {
             .collect();
     }
     vec![
+        City { name: "Shanghai".into(), region: "China".into(), lat: 31.2222, lon: 121.4581 },
         City { name: "London".into(), region: "United Kingdom".into(), lat: 51.5085, lon: -0.1257 },
         City { name: "New York".into(), region: "United States".into(), lat: 40.7143, lon: -74.006 },
         City { name: "Tokyo".into(), region: "Japan".into(), lat: 35.6895, lon: 139.6917 },
@@ -142,18 +183,27 @@ fn get_json_within(url: &str, timeout: Duration) -> Result<Value, String> {
 /// Open-Meteo first; wttr.in if it doesn't answer. Some networks (e.g.
 /// mobile data in mainland China) can't reach Open-Meteo's forecast server.
 fn fetch(city: &City) -> Result<Forecast, String> {
-    match fetch_open_meteo(city) {
-        Ok(f) => Ok(f),
-        Err(e) => fetch_wttr(city).map_err(|e2| format!("{e} (and wttr.in: {e2})")),
-    }
+    let mut f = match fetch_open_meteo(city) {
+        Ok(f) => f,
+        Err(e) => fetch_wttr(city).map_err(|e2| format!("{e} (and wttr.in: {e2})"))?,
+    };
+    f.aqi = fetch_aqi(city);
+    Ok(f)
+}
+
+/// The US AQI now, from Open-Meteo's air-quality service.
+fn fetch_aqi(city: &City) -> Option<u16> {
+    let url = format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={}&longitude={}&current=us_aqi", city.lat, city.lon);
+    let v = get_json_within(&url, Duration::from_secs(6)).ok()?;
+    v["current"]["us_aqi"].as_f64().map(|a| a.round().max(0.0) as u16)
 }
 
 fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}\
          &current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m\
-         &hourly=temperature_2m,weather_code,is_day\
-         &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset\
+         &hourly=temperature_2m,weather_code,is_day,precipitation_probability,wind_speed_10m\
+         &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max\
          &timezone=auto&forecast_days=10",
         city.lat, city.lon
     );
@@ -165,10 +215,19 @@ fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
     let h = &v["hourly"];
     let times: Vec<&str> = h["time"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let start = times.iter().position(|t| t.starts_with(hour_prefix)).unwrap_or(0);
+    let pct = |v: &Value| v.as_f64().map(|p| p.round().clamp(0.0, 100.0) as u8);
     let hours = (start..(start + 24).min(times.len()))
         .map(|i| {
-            let label = if i == start { "Now".to_string() } else { times[i].get(11..13).unwrap_or("").to_string() };
-            (label, num(&h["temperature_2m"][i]), h["weather_code"][i].as_u64().unwrap_or(0) as u8, h["is_day"][i].as_u64() == Some(1))
+            let hh = times[i].get(11..13).unwrap_or("");
+            Hour {
+                label: if i == start { "Now".to_string() } else { hh.to_string() },
+                hour: hh.parse().unwrap_or(0),
+                temp: num(&h["temperature_2m"][i]),
+                code: h["weather_code"][i].as_u64().unwrap_or(0) as u8,
+                day: h["is_day"][i].as_u64() == Some(1),
+                rain: pct(&h["precipitation_probability"][i]),
+                wind: num(&h["wind_speed_10m"][i]),
+            }
         })
         .collect();
     let d = &v["daily"];
@@ -185,7 +244,13 @@ fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
                             .map(|d| d.format("%a").to_string())
                             .unwrap_or_default()
                     };
-                    (label, num(&d["temperature_2m_min"][i]), num(&d["temperature_2m_max"][i]), d["weather_code"][i].as_u64().unwrap_or(0) as u8)
+                    Day {
+                        label,
+                        lo: num(&d["temperature_2m_min"][i]),
+                        hi: num(&d["temperature_2m_max"][i]),
+                        code: d["weather_code"][i].as_u64().unwrap_or(0) as u8,
+                        rain: pct(&d["precipitation_probability_max"][i]),
+                    }
                 })
                 .collect()
         })
@@ -202,6 +267,7 @@ fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
         days,
         sunrise: clock(&d["sunrise"][0]),
         sunset: clock(&d["sunset"][0]),
+        aqi: None,
     })
 }
 
@@ -268,7 +334,15 @@ fn parse_wttr(v: &Value, lon: f64, utc_now: chrono::NaiveDateTime) -> Result<For
                 continue;
             }
             let label = if hours.is_empty() { "Now".to_string() } else { format!("{:02}", hhmm / 100) };
-            hours.push((label, num(&h["tempC"]), code(&h["weatherCode"]), is_day(d, hhmm / 100 * 60)));
+            hours.push(Hour {
+                label,
+                hour: hhmm / 100,
+                temp: num(&h["tempC"]),
+                code: code(&h["weatherCode"]),
+                day: is_day(d, hhmm / 100 * 60),
+                rain: Some(num(&h["chanceofrain"]).clamp(0.0, 100.0) as u8),
+                wind: num(&h["windspeedKmph"]),
+            });
         }
     }
     let days = days_v
@@ -281,7 +355,8 @@ fn parse_wttr(v: &Value, lon: f64, utc_now: chrono::NaiveDateTime) -> Result<For
             let label = if date == today { "Today".to_string() } else { date.format("%a").to_string() };
             // The day's weather: the midday slot's code.
             let noon = d["hourly"].as_array().and_then(|a| a.get(4)).map(|h| code(&h["weatherCode"])).unwrap_or(3);
-            Some((label, num(&d["mintempC"]), num(&d["maxtempC"]), noon))
+            let rain = d["hourly"].as_array().map(|a| a.iter().map(|h| num(&h["chanceofrain"]) as u8).max().unwrap_or(0));
+            Some(Day { label, lo: num(&d["mintempC"]), hi: num(&d["maxtempC"]), code: noon, rain })
         })
         .collect();
     let first = &days_v[0];
@@ -298,6 +373,7 @@ fn parse_wttr(v: &Value, lon: f64, utc_now: chrono::NaiveDateTime) -> Result<For
         days,
         sunrise: hm(rise),
         sunset: hm(set),
+        aqi: None,
     })
 }
 
@@ -353,8 +429,15 @@ pub fn describe(code: u8) -> &'static str {
     }
 }
 
-/// A small coloured weather symbol for a WMO code.
+/// A small coloured weather symbol for a WMO code (built once per code).
 pub fn symbol(code: u8, day: bool) -> svg::Handle {
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<(u8, bool), svg::Handle>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    CACHE.with(|c| c.borrow_mut().entry((code, day)).or_insert_with(|| symbol_uncached(code, day)).clone())
+}
+
+fn symbol_uncached(code: u8, day: bool) -> svg::Handle {
     let sun = r##"<circle cx="12" cy="12" r="4.6" fill="#ffd60a"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" stroke="#ffd60a" stroke-width="1.8" stroke-linecap="round"/>"##;
     let moon = r##"<path d="M17.5 14.5A7 7 0 0 1 9.5 6.5a7 7 0 1 0 8 8z" fill="#f2f2f7"/>"##;
     let cloud = |fill: &str, y: f32| format!(r##"<path transform="translate(0 {y})" d="M7 18a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.3A3.4 3.4 0 0 1 17 18z" fill="{fill}"/>"##);
@@ -401,10 +484,11 @@ fn gradient(top: Color, bottom: Color, radius: f32) -> theme::Container<'static>
 // --- update ------------------------------------------------------------------
 
 impl App {
-    /// Fetches forecasts older than ten minutes (called when the app shows).
+    /// Fetches forecasts older than 30 minutes (once the app has settled on
+    /// screen), or all of them when `force` (the Refresh button).
     pub fn weather_refresh(&mut self, force: bool) -> Task<Message> {
         let stale = |w: &WeatherState, c: &City| {
-            force || w.forecasts.iter().find(|(n, _, _)| *n == c.name).is_none_or(|(_, _, at)| at.elapsed() > Duration::from_secs(600))
+            force || w.forecasts.iter().find(|(n, _, _)| *n == c.name).is_none_or(|(_, _, at)| at.elapsed() > Duration::from_secs(30 * 60))
         };
         let mut tasks = Vec::new();
         for c in self.weather.cities.clone() {
@@ -424,6 +508,7 @@ impl App {
     pub fn weather_update(&mut self, msg: WeatherMsg) -> Task<Message> {
         let w = &mut self.weather;
         match msg {
+            WeatherMsg::Metric(m) => w.metric = m,
             WeatherMsg::Loaded(name, r) => {
                 w.loading.retain(|n| *n != name);
                 w.forecasts.retain(|(n, _, _)| *n != name);
@@ -484,120 +569,351 @@ fn deg(v: f32) -> String {
     format!("{}°", v.round() as i32)
 }
 
+/// Soft art over the sky gradient: drifting clouds, a sun glow or stars.
+/// Clouds are radial gradients that fade at the edges (no blur filter:
+/// blurring a screen-sized image is slow on a phone's CPU), and each sky
+/// is built once and reused.
+fn sky_art(code: u8, day: bool) -> svg::Handle {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<((bool, bool, bool), svg::Handle)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let cloudy = !matches!(code, 0 | 1);
+    let light = code == 2;
+    let key = (cloudy, light, day);
+    if let Some(h) = CACHE.with(|c| c.borrow().iter().find(|(k, _)| *k == key).map(|(_, h)| h.clone())) {
+        return h;
+    }
+    let (c1, c2) = if day { ("#ffffff", "#e9edf4") } else { ("#8d97ad", "#6f7a91") };
+    let mut art = String::new();
+    if !day {
+        for (x, y, r) in [(40, 60, 1.4), (120, 110, 1.0), (210, 40, 1.6), (300, 90, 1.1), (360, 30, 1.3), (80, 200, 0.9), (330, 210, 1.2), (250, 160, 0.8)] {
+            art.push_str(&format!(r##"<circle cx="{x}" cy="{y}" r="{r}" fill="#fff" opacity="0.8"/>"##));
+        }
+    } else if !cloudy || light {
+        art.push_str(r##"<circle cx="290" cy="40" r="150" fill="url(#sun)"/>"##);
+    }
+    if cloudy {
+        // Puffs: soft discs, strongest behind the header.
+        let o = if light { 0.45 } else { 0.62 };
+        let puffs: [(f32, f32, f32, f32); 12] = [
+            (20.0, 110.0, 120.0, 1.0),
+            (120.0, 80.0, 110.0, 1.0),
+            (-40.0, 170.0, 110.0, 0.9),
+            (300.0, 40.0, 130.0, 1.0),
+            (390.0, 90.0, 110.0, 0.9),
+            (220.0, 120.0, 90.0, 0.8),
+            (140.0, 230.0, 150.0, 0.7),
+            (280.0, 250.0, 120.0, 0.6),
+            (30.0, 300.0, 110.0, 0.45),
+            (380.0, 320.0, 120.0, 0.4),
+            (200.0, 380.0, 140.0, 0.3),
+            (60.0, 440.0, 120.0, 0.22),
+        ];
+        for (x, y, r, k) in puffs {
+            art.push_str(&format!(r##"<circle cx="{x}" cy="{y}" r="{r}" fill="url(#p)" opacity="{:.2}"/>"##, o * k));
+        }
+    }
+    let svg_text = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560"><defs><radialGradient id="sun"><stop offset="0" stop-color="#fffbe6" stop-opacity="0.9"/><stop offset="1" stop-color="#fffbe6" stop-opacity="0"/></radialGradient><radialGradient id="p"><stop offset="0" stop-color="{c1}"/><stop offset="0.55" stop-color="{c2}" stop-opacity="0.8"/><stop offset="1" stop-color="{c2}" stop-opacity="0"/></radialGradient></defs>{art}</svg>"##
+    );
+    let h = svg::Handle::from_memory(svg_text.into_bytes());
+    CACHE.with(|c| c.borrow_mut().push((key, h.clone())));
+    h
+}
+
+/// US AQI category.
+fn aqi_label(a: u16) -> &'static str {
+    match a {
+        0..=50 => "Good",
+        51..=100 => "Moderate",
+        101..=150 => "Unhealthy for Sensitive Groups",
+        151..=200 => "Unhealthy",
+        201..=300 => "Very Unhealthy",
+        _ => "Hazardous",
+    }
+}
+
+/// Colour for a temperature on the range bars.
+fn temp_color(c: f32) -> Color {
+    let stops = [(-5.0, 0x5ac8fa), (8.0, 0x7fd6c9), (14.0, 0xc4d65a), (20.0, 0xf5c242), (26.0, 0xf5a03a), (32.0, 0xf2633d)];
+    let (mut lo, mut hi) = (stops[0], stops[stops.len() - 1]);
+    for w in stops.windows(2) {
+        if c >= w[0].0 && c <= w[1].0 {
+            (lo, hi) = (w[0], w[1]);
+        }
+    }
+    if c <= stops[0].0 {
+        return ios::hex(stops[0].1);
+    }
+    if c >= hi.0 && hi == stops[stops.len() - 1] {
+        return ios::hex(hi.1);
+    }
+    let f = ((c - lo.0) / (hi.0 - lo.0)).clamp(0.0, 1.0);
+    let (a, b) = (ios::hex(lo.1), ios::hex(hi.1));
+    Color::from_rgb(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f)
+}
+
+const CLOUD: &str = r#"<path d="M7 18.5a4.2 4.2 0 0 1-.5-8.4 5.6 5.6 0 0 1 10.8 1.4 3.5 3.5 0 0 1-.3 7z" fill="COLOR" stroke="none"/>"#;
+const DROP: &str = r#"<path d="M12 3.5c3 4 5.5 7.3 5.5 10.5a5.5 5.5 0 0 1-11 0C6.5 10.8 9 7.5 12 3.5z" fill="COLOR" stroke="none"/>"#;
+const WIND: &str = r#"<path d="M3.5 9h10a2.5 2.5 0 1 0-2.4-3.2M3.5 13h14a2.7 2.7 0 1 1-2.6 3.4M3.5 17h7"/>"#;
+
+fn sun_event(rise: bool) -> svg::Handle {
+    thread_local! {
+        static CACHE: [std::cell::OnceCell<svg::Handle>; 2] = const { [std::cell::OnceCell::new(), std::cell::OnceCell::new()] };
+    }
+    CACHE.with(|c| c[rise as usize].get_or_init(|| sun_event_uncached(rise)).clone())
+}
+
+fn sun_event_uncached(rise: bool) -> svg::Handle {
+    let arrow = if rise { "M12 3v6M9.3 5.6L12 3l2.7 2.6" } else { "M12 3v6M9.3 6.4L12 9l2.7-2.6" };
+    svg::Handle::from_memory(
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6.5 17a5.5 5.5 0 0 1 11 0z" fill="#ffd60a"/><path d="M3 20h18M4 15.5h1.8M18.2 15.5H20M6.6 11.8l1.2 1.2M17.4 11.8l-1.2 1.2" stroke="#ffd60a" stroke-width="1.6" stroke-linecap="round"/><path d="{arrow}" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
+        )
+        .into_bytes(),
+    )
+}
+
+/// "16:51" → (16, "16:51").
+fn clock_hour(hhmm: &str) -> Option<u32> {
+    hhmm.split(':').next()?.parse().ok()
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
+    use cosmic::iced::widget::stack;
     if app.weather.list {
         return list(app);
     }
     let w = &app.weather;
     let Some(city) = w.cities.get(w.selected) else { return list(app) };
     let white = Color::WHITE;
-    let dim = Color::from_rgba(1.0, 1.0, 1.0, 0.7);
+    let dim = Color::from_rgba(1.0, 1.0, 1.0, 0.72);
+    let cyan = ios::hex(0x8fe3ff);
     let (code, day) = match w.forecast(city) {
         Some(Ok(f)) => (f.code, f.day),
         _ => (3, true),
     };
     let (top, bottom) = sky(code, day);
     fn card(content: Element<'_, Message>) -> Element<'_, Message> {
-        container(content).padding(14).width(Length::Fill).class(ios::solid(Color::from_rgba(0.0, 0.0, 0.0, 0.16), 16.0)).into()
+        container(content).padding([16, 18]).width(Length::Fill).class(ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.14), 24.0)).into()
     }
+    let line = || -> Element<'_, Message> {
+        container(widget::space::horizontal()).width(Length::Fill).height(Length::Fixed(0.6)).class(ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.25), 0.0)).into()
+    };
+
+    let header = |temp: String, desc: String, hilo: String| -> Element<'_, Message> {
+        column![
+            t(city.region.to_uppercase(), 15.0, Weight::Semibold, Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
+            t(city.name.clone(), 38.0, Weight::Normal, white),
+            t(temp, 104.0, Weight::Thin, white),
+            t(desc, 24.0, Weight::Medium, dim),
+            t(hilo, 18.0, Weight::Medium, white),
+        ]
+        .spacing(2)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+    };
 
     let body: Element<'_, Message> = match w.forecast(city) {
-        None => container(t("Loading…", 17.0, Weight::Normal, dim)).center_x(Length::Fill).padding(40).into(),
-        Some(Err(e)) => container(
-            column![
-                t("Couldn't load the forecast", 17.0, Weight::Semibold, white),
-                t(e.clone(), 13.0, Weight::Normal, dim),
-                ios::flat(t("Try Again", 15.0, Weight::Semibold, white), Color::from_rgba(1.0, 1.0, 1.0, 0.2), Color::from_rgba(1.0, 1.0, 1.0, 0.3), 10.0, Message::Weather(WeatherMsg::Refresh)).padding([8, 14]),
-            ]
-            .spacing(8)
-            .align_x(Alignment::Center),
-        )
-        .center_x(Length::Fill)
-        .padding(30)
+        None => column![header("—".into(), "Loading…".into(), String::new())].into(),
+        Some(Err(e)) => column![
+            header("—".into(), String::new(), String::new()),
+            card(
+                column![
+                    t("Couldn't load the forecast", 18.0, Weight::Semibold, white),
+                    t(e.clone(), 13.0, Weight::Normal, dim),
+                    ios::flat(t("Try Again", 16.0, Weight::Semibold, white), Color::from_rgba(1.0, 1.0, 1.0, 0.2), Color::from_rgba(1.0, 1.0, 1.0, 0.3), 12.0, Message::Weather(WeatherMsg::Refresh)).padding([8, 16]),
+                ]
+                .spacing(8)
+                .align_x(Alignment::Center)
+                .width(Length::Fill)
+                .into()
+            ),
+        ]
+        .spacing(24)
         .into(),
         Some(Ok(f)) => {
-            let hi = f.days.first().map(|d| d.2).unwrap_or(f.temp);
-            let lo = f.days.first().map(|d| d.1).unwrap_or(f.temp);
-            let hours = f.hours.iter().fold(row![].spacing(18), |r, (label, temp, code, day)| {
-                r.push(
+            let hi = f.days.first().map(|d| d.hi).unwrap_or(f.temp);
+            let lo = f.days.first().map(|d| d.lo).unwrap_or(f.temp);
+            let mut col = column![header(deg(f.temp), describe(f.code).to_string(), format!("H:{}  L:{}", deg(hi), deg(lo)))].spacing(14);
+
+            // Air quality.
+            if let Some(a) = f.aqi {
+                let pos = (a.min(300) as f32 / 300.0 * 1000.0) as u16;
+                let scale = cosmic::iced::gradient::Linear::new(cosmic::iced::Radians(std::f32::consts::FRAC_PI_2))
+                    .add_stop(0.0, ios::hex(0x63d46b))
+                    .add_stop(0.2, ios::hex(0xf5d33b))
+                    .add_stop(0.4, ios::hex(0xf28c38))
+                    .add_stop(0.6, ios::hex(0xe8434a))
+                    .add_stop(0.8, ios::hex(0x9b4dd6))
+                    .add_stop(1.0, ios::hex(0x7d1f35));
+                let bar = container(widget::space::horizontal()).width(Length::Fill).height(Length::Fixed(6.0)).class(theme::Container::custom(move |_| container::Style {
+                    background: Some(cosmic::iced::Background::Gradient(scale.into())),
+                    border: Border { radius: 3.0.into(), ..Default::default() },
+                    ..Default::default()
+                }));
+                let dot = row![
+                    widget::space::horizontal().width(Length::FillPortion(pos.max(1))),
+                    container(widget::space::horizontal()).width(Length::Fixed(10.0)).height(Length::Fixed(10.0)).class(ios::solid(white, 5.0)),
+                    widget::space::horizontal().width(Length::FillPortion((1000 - pos).max(1))),
+                ];
+                col = col.push(card(
                     column![
-                        t(label.clone(), 14.0, Weight::Semibold, white),
-                        svg(symbol(*code, *day)).width(28.0).height(28.0),
-                        t(deg(*temp), 17.0, Weight::Medium, white),
+                        t(format!("{a} - {}", aqi_label(a)), 26.0, Weight::Bold, white),
+                        stack![container(bar).center_y(Length::Fixed(10.0)), dot],
+                        t(format!("Current AQI (US) is {a}."), 17.0, Weight::Normal, white),
                     ]
-                    .spacing(8)
-                    .align_x(Alignment::Center),
+                    .spacing(12)
+                    .into(),
+                ));
+            }
+
+            // Conditions: the next hours, as temperature, rain or wind.
+            let seg = |glyph: &'static str, m: Metric| -> Element<'_, Message> {
+                let on = w.metric == m;
+                ios::flat(
+                    icons::icon(glyph, white, 22.0),
+                    if on { Color::from_rgba(1.0, 1.0, 1.0, 0.25) } else { Color::TRANSPARENT },
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.15),
+                    18.0,
+                    Message::Weather(WeatherMsg::Metric(m)),
                 )
-            });
-            let (min_all, max_all) = f.days.iter().fold((f32::MAX, f32::MIN), |(a, b), d| (a.min(d.1), b.max(d.2)));
+                .padding([7, 14])
+                .into()
+            };
+            let subtitle = match w.metric {
+                Metric::Temperature => "Temperature (°C)",
+                Metric::Rain => "Chance of Rain (%)",
+                Metric::Wind => "Wind (km/h)",
+            };
+            let mut hours = row![].spacing(4);
+            let rise = clock_hour(&f.sunrise);
+            let set = clock_hour(&f.sunset);
+            let slot = |label: String, icon: svg::Handle, value: String, value_color: Color| -> Element<'_, Message> {
+                column![t(label, 18.0, Weight::Semibold, white), svg(icon).width(34.0).height(34.0), t(value, 20.0, Weight::Semibold, value_color)]
+                    .spacing(12)
+                    .align_x(Alignment::Center)
+                    .width(Length::Fixed(66.0))
+                    .into()
+            };
+            for (i, h) in f.hours.iter().enumerate() {
+                let value = match w.metric {
+                    Metric::Temperature => deg(h.temp),
+                    Metric::Rain => h.rain.map(|r| format!("{r}%")).unwrap_or_else(|| "—".into()),
+                    Metric::Wind => format!("{}", h.wind.round() as i32),
+                };
+                let color = if w.metric == Metric::Rain { cyan } else { white };
+                hours = hours.push(slot(h.label.clone(), symbol(h.code, h.day), value, color));
+                // Sunrise / sunset after the hour they fall in (3-hour steps from wttr.in count too).
+                let next = f.hours.get(i + 1).map(|n| n.hour).unwrap_or((h.hour + 1) % 24);
+                let within = |e: u32| if next > h.hour { e >= h.hour && e < next } else { e >= h.hour || e < next };
+                if let Some(e) = rise.filter(|e| within(*e)) {
+                    let _ = e;
+                    hours = hours.push(slot(f.sunrise.clone(), sun_event(true), "Sunrise".into(), white));
+                }
+                if let Some(e) = set.filter(|e| within(*e)) {
+                    let _ = e;
+                    hours = hours.push(slot(f.sunset.clone(), sun_event(false), "Sunset".into(), white));
+                }
+            }
+            col = col.push(card(
+                column![
+                    row![
+                        column![t("Conditions", 24.0, Weight::Bold, white), t(subtitle, 17.0, Weight::Normal, cyan)].spacing(2).width(Length::Fill),
+                        container(row![seg(CLOUD, Metric::Temperature), seg(DROP, Metric::Rain), seg(WIND, Metric::Wind)].spacing(2))
+                            .padding(4)
+                            .class(ios::solid(Color::from_rgba(0.0, 0.0, 0.0, 0.15), 24.0)),
+                    ]
+                    .align_y(Alignment::Center),
+                    widget::scrollable(hours).direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
+                        cosmic::iced::widget::scrollable::Scrollbar::new().width(0).scroller_width(0),
+                    )),
+                ]
+                .spacing(18)
+                .into(),
+            ));
+
+            // The days, with temperature-range bars; today's has a dot at the current temperature.
+            let (min_all, max_all) = f.days.iter().fold((f32::MAX, f32::MIN), |(a, b), d| (a.min(d.lo), b.max(d.hi)));
             let span = (max_all - min_all).max(1.0);
-            let days = f.days.iter().fold(column![].spacing(10), |c, (label, lo, hi, code)| {
-                let left = ((lo - min_all) / span * 100.0) as u16;
-                let mid = (((hi - lo) / span) * 100.0).max(4.0) as u16;
-                let right = 100u16.saturating_sub(left + mid);
-                let bar = row![
+            let n = f.days.len();
+            let mut days = column![t(format!("{}-DAY FORECAST", n), 13.0, Weight::Semibold, dim)].spacing(10);
+            for (i, d) in f.days.iter().enumerate() {
+                let left = (((d.lo - min_all) / span) * 1000.0) as u16;
+                let mid = ((((d.hi - d.lo) / span) * 1000.0) as u16).max(40);
+                let right = 1000u16.saturating_sub(left + mid);
+                let range = row![
                     widget::space::horizontal().width(Length::FillPortion(left.max(1))),
-                    container(widget::space::horizontal())
-                        .width(Length::FillPortion(mid))
-                        .height(Length::Fixed(4.0))
-                        .class(gradient_h(ios::hex(0x64d2ff), ios::hex(0xffd60a))),
+                    container(widget::space::horizontal()).width(Length::FillPortion(mid)).height(Length::Fixed(6.0)).class(gradient_h(temp_color(d.lo), temp_color(d.hi))),
                     widget::space::horizontal().width(Length::FillPortion(right.max(1))),
                 ]
                 .align_y(Alignment::Center);
-                c.push(
-                    row![
-                        container(t(label.clone(), 17.0, Weight::Medium, white)).width(Length::Fixed(60.0)),
-                        container(svg(symbol(*code, true)).width(26.0).height(26.0)).width(Length::Fixed(36.0)),
-                        container(t(deg(*lo), 17.0, Weight::Medium, dim)).width(Length::Fixed(40.0)),
-                        container(container(bar).class(ios::solid(Color::from_rgba(0.0, 0.0, 0.0, 0.2), 2.0))).width(Length::Fill).center_y(Length::Fixed(24.0)),
-                        container(t(deg(*hi), 17.0, Weight::Medium, white)).width(Length::Fixed(40.0)).align_right(Length::Fixed(40.0)),
+                let track = container(range).class(ios::solid(Color::from_rgba(0.0, 0.0, 0.0, 0.18), 3.0));
+                let bar: Element<'_, Message> = if i == 0 {
+                    let p = ((((f.temp - min_all) / span).clamp(0.0, 1.0)) * 1000.0) as u16;
+                    stack![
+                        container(track).center_y(Length::Fixed(12.0)),
+                        row![
+                            widget::space::horizontal().width(Length::FillPortion(p.max(1))),
+                            container(widget::space::horizontal())
+                                .width(Length::Fixed(12.0))
+                                .height(Length::Fixed(12.0))
+                                .class(theme::Container::custom(move |_| container::Style {
+                                    background: Some(white.into()),
+                                    border: Border { radius: 6.0.into(), width: 2.0, color: Color::from_rgba(0.0, 0.0, 0.0, 0.25) },
+                                    ..Default::default()
+                                })),
+                            widget::space::horizontal().width(Length::FillPortion((1000 - p).max(1))),
+                        ]
                     ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
-            });
-            let stat = |label: &'static str, value: String| -> Element<'_, Message> {
-                card(column![t(label, 12.0, Weight::Semibold, dim), t(value, 24.0, Weight::Medium, white)].spacing(4).into())
-            };
-            column![
-                column![
-                    t(city.name.clone(), 32.0, Weight::Normal, white),
-                    t(deg(f.temp), 92.0, Weight::Thin, white),
-                    t(describe(f.code), 20.0, Weight::Medium, dim),
-                    t(format!("H:{}  L:{}", deg(hi), deg(lo)), 20.0, Weight::Medium, white),
-                ]
-                .align_x(Alignment::Center)
-                .width(Length::Fill),
-                card(
-                    column![
-                        t(format!("Feels like {}. Wind {} km/h.", deg(f.feels), f.wind.round()), 14.0, Weight::Normal, white),
-                        widget::scrollable(hours).direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
-                            cosmic::iced::widget::scrollable::Scrollbar::new().width(0).scroller_width(0),
-                        )),
-                    ]
-                    .spacing(12)
                     .into()
-                ),
-                card(column![t("10-DAY FORECAST", 12.0, Weight::Semibold, dim), days].spacing(10).into()),
-                row![
-                    stat("HUMIDITY", format!("{}%", f.humidity.round())),
-                    stat("SUNRISE", f.sunrise.clone()),
-                    stat("SUNSET", f.sunset.clone()),
-                ]
-                .spacing(10),
-                container(t("Weather data by Open-Meteo.com", 11.0, Weight::Normal, dim)).center_x(Length::Fill),
-            ]
-            .spacing(14)
-            .into()
+                } else {
+                    container(track).center_y(Length::Fixed(12.0)).into()
+                };
+                let mut icon = column![svg(symbol(d.code, true)).width(30.0).height(30.0)].align_x(Alignment::Center);
+                if let Some(r) = d.rain.filter(|r| *r >= 20) {
+                    icon = icon.push(t(format!("{r}%"), 15.0, Weight::Semibold, cyan));
+                }
+                days = days.push(line());
+                days = days.push(
+                    row![
+                        container(t(d.label.clone(), 22.0, Weight::Medium, white)).width(Length::Fixed(82.0)),
+                        container(icon).width(Length::Fixed(58.0)).center_x(Length::Fixed(58.0)),
+                        container(t(deg(d.lo), 22.0, Weight::Medium, dim)).width(Length::Fixed(54.0)),
+                        container(bar).width(Length::Fill),
+                        container(t(deg(d.hi), 22.0, Weight::Medium, white)).align_right(Length::Fixed(58.0)),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .padding([4, 0]),
+                );
+            }
+            col = col.push(card(days.into()));
+
+            let stat = |label: &'static str, value: String| -> Element<'_, Message> {
+                container(column![t(label, 13.0, Weight::Semibold, dim), t(value, 26.0, Weight::Normal, white)].spacing(6))
+                    .padding([14, 16])
+                    .width(Length::Fill)
+                    .class(ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.14), 24.0))
+                    .into()
+            };
+            col = col.push(row![stat("FEELS LIKE", deg(f.feels)), stat("HUMIDITY", format!("{}%", f.humidity.round()))].spacing(12));
+            col = col.push(row![stat("WIND", format!("{} km/h", f.wind.round())), stat("SUNSET", f.sunset.clone())].spacing(12));
+            col = col.push(container(t("Weather: Open-Meteo.com, wttr.in", 12.0, Weight::Normal, dim)).center_x(Length::Fill));
+            col.into()
         }
     };
-    let dots = w.cities.iter().enumerate().fold(row![].spacing(7), |r, (i, _)| {
+
+    // Floating controls: the city dots in a glass pill, and the city list.
+    let glass = |r: f32| ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.24), r);
+    let dots = w.cities.iter().enumerate().fold(row![icons::icon(LOCATION, white, 18.0)].spacing(9).align_y(Alignment::Center), |r, (i, _)| {
         r.push(
             ios::flat(
                 container(widget::space::horizontal())
-                    .width(Length::Fixed(7.0))
-                    .height(Length::Fixed(7.0))
-                    .class(ios::solid(if i == w.selected { white } else { Color::from_rgba(1.0, 1.0, 1.0, 0.4) }, 3.5)),
+                    .width(Length::Fixed(8.0))
+                    .height(Length::Fixed(8.0))
+                    .class(ios::solid(if i == w.selected { white } else { Color::from_rgba(1.0, 1.0, 1.0, 0.45) }, 4.0)),
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
                 4.0,
@@ -606,22 +922,28 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .padding(3),
         )
     });
-    let bar = row![
-        widget::space::horizontal().width(Length::Fixed(40.0)),
-        container(dots).center_x(Length::Fill),
-        ios::flat(icons::icon(LIST, white, 24.0), Color::TRANSPARENT, Color::TRANSPARENT, 8.0, Message::Weather(WeatherMsg::List(true))).padding(8),
+    let controls = row![
+        widget::space::horizontal().width(Length::Fixed(58.0)),
+        container(container(dots).padding([14, 20]).class(glass(28.0))).center_x(Length::Fill),
+        ios::flat(icons::icon(LIST, white, 26.0), Color::from_rgba(1.0, 1.0, 1.0, 0.24), Color::from_rgba(1.0, 1.0, 1.0, 0.34), 29.0, Message::Weather(WeatherMsg::List(true)))
+            .width(Length::Fixed(58.0))
+            .height(Length::Fixed(58.0)),
     ]
     .align_y(Alignment::Center)
-    .padding([4, 10, 14, 10]);
-    container(column![
-        widget::scrollable(container(body).padding([56, 16, 16, 16])).height(Length::Fill),
-        container(bar).class(ios::solid(Color::from_rgba(0.0, 0.0, 0.0, 0.12), 0.0)),
-    ])
+    .padding([0, 20, 26, 20]);
+
+    stack![
+        container(widget::space::horizontal()).width(Length::Fill).height(Length::Fill).class(gradient(top, bottom, 0.0)),
+        svg(sky_art(code, day)).width(Length::Fill).height(Length::Fixed(560.0)).content_fit(cosmic::iced::ContentFit::Cover),
+        widget::scrollable(container(body).padding([64, 16, 120, 16])).height(Length::Fill),
+        container(controls).height(Length::Fill).align_bottom(Length::Fill).width(Length::Fill),
+    ]
     .width(Length::Fill)
     .height(Length::Fill)
-    .class(gradient(top, bottom, 0.0))
     .into()
 }
+
+const LOCATION: &str = r#"<path d="M20 4L4 11l7 2 2 7z" fill="COLOR" stroke="none"/>"#;
 
 fn gradient_h(a: Color, b: Color) -> theme::Container<'static> {
     theme::Container::custom(move |_| container::Style {
@@ -683,7 +1005,7 @@ fn list(app: &App) -> Element<'_, Message> {
     for (i, c) in w.cities.iter().enumerate() {
         let (code, day, temp, hilo, desc) = match w.forecast(c) {
             Some(Ok(f)) => {
-                let (lo, hi) = f.days.first().map(|d| (d.1, d.2)).unwrap_or((f.temp, f.temp));
+                let (lo, hi) = f.days.first().map(|d| (d.lo, d.hi)).unwrap_or((f.temp, f.temp));
                 (f.code, f.day, deg(f.temp), format!("H:{}  L:{}", deg(hi), deg(lo)), describe(f.code).to_string())
             }
             Some(Err(_)) => (3, true, "—".into(), String::new(), "Couldn't load".into()),
@@ -728,7 +1050,7 @@ mod tests {
     fn live_weather() {
         let c = City { name: "Shanghai".into(), region: String::new(), lat: 31.22, lon: 121.46 };
         let f = fetch(&c).unwrap();
-        eprintln!("{}°C, {}, {} hours, {} days", f.temp, describe(f.code), f.hours.len(), f.days.len());
+        eprintln!("{}°C, {}, {} hours, {} days, AQI {:?}", f.temp, describe(f.code), f.hours.len(), f.days.len(), f.aqi);
         assert!(!f.hours.is_empty() && !f.days.is_empty());
     }
 
@@ -752,11 +1074,12 @@ mod tests {
         let f = parse_wttr(&v, 121.5, now).unwrap();
         assert_eq!((f.temp, f.feels, f.code, f.day), (19.0, 17.0, 0, true));
         assert_eq!((f.sunrise.as_str(), f.sunset.as_str()), ("06:37", "16:51"));
-        let labels: Vec<&str> = f.hours.iter().map(|h| h.0.as_str()).collect();
+        let labels: Vec<&str> = f.hours.iter().map(|h| h.label.as_str()).collect();
         assert_eq!(labels, vec!["Now", "15", "18", "21", "00", "03", "06", "09", "12"]);
-        assert_eq!(f.hours[1].2, 75); // heavy snow
-        assert!(!f.hours[2].3); // 18:00 is after sunset
-        let days: Vec<&str> = f.days.iter().map(|d| d.0.as_str()).collect();
+        assert_eq!(f.hours[1].code, 75); // heavy snow
+        assert!(!f.hours[2].day); // 18:00 is after sunset
+        assert_eq!(f.hours[1].hour, 15);
+        let days: Vec<&str> = f.days.iter().map(|d| d.label.as_str()).collect();
         assert_eq!(days, vec!["Today", "Sat", "Sun"]);
     }
 }

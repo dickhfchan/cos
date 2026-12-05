@@ -428,14 +428,15 @@ impl<'a, Message: 'a> From<Sketch<'a>> for Element<'a, Message> {
 // Photo
 
 pub struct Photo<'a> {
-    handle: &'a img::Handle,
+    handle: img::Handle,
+    _life: std::marker::PhantomData<&'a ()>,
     zoom: f32,
     rotation: f32,
     pan: Pt,
 }
 
-pub fn photo(handle: &img::Handle, zoom: f32, rotation: f32, pan: Pt) -> Photo<'_> {
-    Photo { handle, zoom, rotation, pan }
+pub fn photo<'a>(handle: img::Handle, zoom: f32, rotation: f32, pan: Pt) -> Photo<'a> {
+    Photo { handle, _life: std::marker::PhantomData, zoom, rotation, pan }
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Photo<'_> {
@@ -456,17 +457,20 @@ impl<Message> Widget<Message, Theme, Renderer> for Photo<'_> {
         _: &Rectangle,
     ) {
         let b = layout.bounds();
-        let side = b.width.min(b.height) * self.zoom;
+        // Fit the photo at its own aspect ratio (not stretched to a square).
+        let (iw, ih) = renderer.measure_image(&self.handle).map(|s| (s.width.max(1) as f32, s.height.max(1) as f32)).unwrap_or((1.0, 1.0));
+        let fit = (b.width / iw).min(b.height / ih) * self.zoom;
+        let (w, h) = (iw * fit, ih * fit);
         let cx = b.center_x() + self.pan.x;
         let cy = b.center_y() + self.pan.y;
-        let rect = Rectangle::new(Point::new(cx - side / 2.0, cy - side / 2.0), Size::new(side, side));
+        let rect = Rectangle::new(Point::new(cx - w / 2.0, cy - h / 2.0), Size::new(w, h));
         renderer.with_layer(b, |r| {
             r.draw_image(
                 img::Image {
                     handle: self.handle.clone(),
                     filter_method: img::FilterMethod::Linear,
                     rotation: Radians(self.rotation),
-                    border_radius: (18.0 * self.zoom).into(),
+                    border_radius: 0.0.into(),
                     opacity: 1.0,
                     snap: false,
                 },
@@ -481,56 +485,6 @@ impl<'a, Message: 'a> From<Photo<'a>> for Element<'a, Message> {
     fn from(w: Photo<'a>) -> Self {
         Element::new(w)
     }
-}
-
-/// A procedurally generated "photo" (no image codecs or assets needed).
-pub fn generate_photo(seed: u32) -> img::Handle {
-    let n = 768u32;
-    let mut px = Vec::with_capacity((n * n * 4) as usize);
-    let s = seed as f32 * 1.7;
-    for y in 0..n {
-        for x in 0..n {
-            let u = x as f32 / n as f32;
-            let v = y as f32 / n as f32;
-            // Sky gradient, sun, layered mountains and a lake.
-            let mut col = [0.10 + 0.5 * v, 0.12 + 0.35 * v, 0.35 + 0.35 * (1.0 - v)];
-            let sun = ((u - 0.68).powi(2) + (v - 0.33).powi(2)).sqrt();
-            if sun < 0.09 {
-                col = [1.0, 0.82, 0.55];
-            } else {
-                let glow = (0.25 - sun).max(0.0) * 2.0;
-                col[0] += glow * 0.9;
-                col[1] += glow * 0.5;
-            }
-            for (i, (base, amp, freq, shade)) in [
-                (0.55, 0.08, 9.0, [0.30, 0.25, 0.45]),
-                (0.62, 0.06, 14.0, [0.18, 0.17, 0.33]),
-                (0.70, 0.05, 21.0, [0.10, 0.10, 0.20]),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let h = base
-                    + amp * ((u * freq + s + i as f32).sin() * 0.6 + (u * freq * 2.3 + s * 0.5).sin() * 0.4);
-                if v > h && v < 0.78 {
-                    col = shade;
-                }
-            }
-            if v >= 0.78 {
-                // Lake: mirrored, darker, with ripples.
-                let ripple = ((v * 220.0).sin() * 0.5 + 0.5) * 0.06;
-                let m = 1.56 - v;
-                col = [0.10 + 0.4 * m + ripple, 0.12 + 0.3 * m + ripple, 0.30 + 0.3 * m + ripple];
-            }
-            px.extend_from_slice(&[
-                (col[0].clamp(0.0, 1.0) * 255.0) as u8,
-                (col[1].clamp(0.0, 1.0) * 255.0) as u8,
-                (col[2].clamp(0.0, 1.0) * 255.0) as u8,
-                255,
-            ]);
-        }
-    }
-    img::Handle::from_rgba(n, n, px)
 }
 
 // ---------------------------------------------------------------------------

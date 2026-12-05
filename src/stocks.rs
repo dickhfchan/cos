@@ -446,13 +446,15 @@ fn chart_handle(q: &Quote, range: usize) -> svg::Handle {
 // --- update ------------------------------------------------------------------
 
 /// Quotes older than this are fetched again while the app is open.
-const STALE: Duration = Duration::from_secs(60);
+const STALE: Duration = Duration::from_secs(5 * 60);
+/// At most this many requests at once; the rest wait for the next tick.
+const AT_ONCE: usize = 3;
 
 impl App {
     fn stocks_fetch(&mut self, symbol: String, range: usize, force: bool) -> Task<Message> {
         let s = &self.stocks;
         let fresh = s.quote(&symbol, range).is_some_and(|(_, _, _, at, _)| at.elapsed() < STALE);
-        if (fresh && !force) || s.loading.contains(&(symbol.clone(), range)) {
+        if (fresh && !force) || s.loading.contains(&(symbol.clone(), range)) || (!force && s.loading.len() >= AT_ONCE) {
             return Task::none();
         }
         self.stocks.loading.push((symbol.clone(), range));
@@ -463,12 +465,16 @@ impl App {
         })
     }
 
-    /// Fetches stale quotes (called every second while Stocks shows).
+    /// Fetches stale quotes, a few at a time (called every second once
+    /// Stocks has settled on screen). The open stock's chart goes first.
     pub fn stocks_refresh(&mut self) -> Task<Message> {
-        let mut tasks: Vec<Task<Message>> = self.stocks.symbols.clone().into_iter().map(|s| self.stocks_fetch(s, 0, false)).collect();
+        let mut tasks = Vec::new();
         if let Some(open) = self.stocks.open.clone() {
             let range = self.stocks.range;
             tasks.push(self.stocks_fetch(open, range, false));
+        }
+        for s in self.stocks.symbols.clone() {
+            tasks.push(self.stocks_fetch(s, 0, false));
         }
         Task::batch(tasks)
     }

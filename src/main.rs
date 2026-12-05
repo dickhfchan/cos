@@ -31,6 +31,20 @@ mod touch;
 mod view;
 mod widgets;
 
+/// Tests that point HOME at a scratch folder hold this, so they don't race
+/// (HOME is process-wide).
+#[cfg(test)]
+pub fn test_home(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("cos-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: only tests change HOME, and they hold LOCK while they do.
+    unsafe { std::env::set_var("HOME", &dir) };
+    (guard, dir)
+}
+
 use cosmic::app::Settings;
 use cosmic::iced::Size;
 

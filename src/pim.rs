@@ -32,10 +32,26 @@ impl Contact {
         let i: String = [&self.first, &self.last].iter().filter_map(|s| s.chars().next()).collect();
         if i.is_empty() { "#".into() } else { i.to_uppercase() }
     }
-    /// Sort key and section letter: last name, else first name.
+    /// Search: the query (lower-case) is in the name, or its digits are
+    /// in the number. An empty query matches everyone.
+    pub fn matches(&self, q: &str) -> bool {
+        let qn = norm(q);
+        q.is_empty() || self.name().to_lowercase().contains(q) || (!qn.trim_start_matches('+').is_empty() && norm(&self.phone).contains(&qn))
+    }
+    /// Sort key: last name, else first name, with Chinese characters
+    /// spelt in pinyin (张 → "zhang") so they sort among the Latin names.
+    /// Names that don't start with a letter sort last, as on iOS.
     pub fn sort_key(&self) -> String {
         let k = if self.last.is_empty() { &self.first } else { &self.last };
-        format!("{} {}", k, self.first).to_lowercase()
+        let key = spell(&format!("{} {}", k, self.first)).to_lowercase();
+        if key.starts_with(|c: char| c.is_ascii_alphabetic()) { key } else { format!("~{key}") }
+    }
+    /// The list section: A–Z, or # for anything else.
+    pub fn section(&self) -> char {
+        match self.sort_key().chars().next() {
+            Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase(),
+            _ => '#',
+        }
     }
 }
 
@@ -62,6 +78,23 @@ pub struct Event {
     /// None = all-day.
     pub time: Option<NaiveTime>,
     pub title: String,
+}
+
+/// Chinese characters in plain pinyin, each followed by the character
+/// itself (so 张 and 章 stay apart); everything else as it is.
+fn spell(s: &str) -> String {
+    use pinyin::ToPinyin;
+    let mut out = String::new();
+    for c in s.chars() {
+        match c.to_pinyin() {
+            Some(p) => {
+                out.push_str(p.plain());
+                out.push(c);
+            }
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 /// Digits only (with a leading +), for matching numbers.
@@ -116,6 +149,9 @@ pub struct Data {
     pub calls: Vec<Call>,
     pub texts: Vec<Text>,
     pub events: Vec<Event>,
+    /// The next contact id. It only goes up, so a deleted contact's id
+    /// isn't given to the next one.
+    pub next_id: u32,
 }
 
 impl Data {
@@ -126,7 +162,7 @@ impl Data {
         let now = Local::now();
         let today = now.date_naive();
         let ts = now.timestamp();
-        let contacts = match read("contacts.tsv") {
+        let contacts: Vec<Contact> = match read("contacts.tsv") {
             Some(rows) => rows
                 .iter()
                 .filter_map(|r| {
@@ -226,7 +262,8 @@ impl Data {
                 ]
             }
         };
-        Self { contacts, calls, texts, events }
+        let next_id = contacts.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        Self { contacts, calls, texts, events, next_id }
     }
 
     /// The example calls and texts use these made-up numbers.
@@ -362,6 +399,8 @@ pub struct BookUi {
     pub search: String,
     pub open: Option<u32>,
     pub draft: Option<Draft>,
+    /// The contact the draft edits (None: a new contact).
+    pub editing: Option<u32>,
 }
 
 pub struct ActiveCall {
@@ -425,6 +464,8 @@ pub enum PimMsg {
     Search(Book, String),
     Open(Book, Option<u32>),
     New(Book),
+    /// Edit an existing contact.
+    EditContact(Book, u32),
     Edit(Book, Field, String),
     Save(Book),
     Cancel(Book),
@@ -510,51 +551,15 @@ impl App {
                     crate::modem::send(crate::modem::Cmd::Speaker(c.speaker));
                 }
             }
-            PimMsg::Search(book, s) => pim.book_mut(book).search = s,
-            PimMsg::Open(book, id) => pim.book_mut(book).open = id,
-            PimMsg::New(book) => {
-                pim.book_mut(book).draft = Some(Draft::default());
-                return text_input::focus(cosmic::widget::Id::new(FIRST_ID));
-            }
-            PimMsg::Edit(book, f, v) => {
-                if let Some(d) = &mut pim.book_mut(book).draft {
-                    match f {
-                        Field::First => d.first = v,
-                        Field::Last => d.last = v,
-                        Field::Phone => d.phone = v,
-                        Field::Email => d.email = v,
-                    }
-                }
-            }
-            PimMsg::Save(book) => {
-                if let Some(d) = pim.book_mut(book).draft.take() {
-                    if !(d.first.trim().is_empty() && d.last.trim().is_empty() && d.phone.trim().is_empty()) {
-                        let id = pim.data.contacts.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-                        pim.data.contacts.push(Contact {
-                            id,
-                            first: d.first.trim().into(),
-                            last: d.last.trim().into(),
-                            phone: d.phone.trim().into(),
-                            email: d.email.trim().into(),
-                            favorite: false,
-                        });
-                        pim.data.save_contacts();
-                        pim.book_mut(book).open = Some(id);
-                    }
-                }
-            }
-            PimMsg::Cancel(book) => pim.book_mut(book).draft = None,
-            PimMsg::Delete(book, id) => {
-                pim.data.contacts.retain(|c| c.id != id);
-                pim.data.save_contacts();
-                pim.book_mut(book).open = None;
-            }
-            PimMsg::Favorite(id) => {
-                if let Some(c) = pim.data.contacts.iter_mut().find(|c| c.id == id) {
-                    c.favorite = !c.favorite;
-                }
-                pim.data.save_contacts();
-            }
+            PimMsg::Search(..)
+            | PimMsg::Open(..)
+            | PimMsg::New(_)
+            | PimMsg::EditContact(..)
+            | PimMsg::Edit(..)
+            | PimMsg::Save(_)
+            | PimMsg::Cancel(_)
+            | PimMsg::Delete(..)
+            | PimMsg::Favorite(_) => return pim.contacts_update(msg),
             PimMsg::Thread(t) => {
                 pim.thread = t;
                 pim.composing = false;
@@ -666,6 +671,92 @@ impl App {
 }
 
 impl Pim {
+    /// The Contacts screens (in Contacts, or Phone's Contacts tab).
+    pub fn contacts_update(&mut self, msg: PimMsg) -> cosmic::app::Task<crate::shell::Message> {
+        use cosmic::widget::text_input;
+        let pim = self;
+        match msg {
+            PimMsg::Search(book, s) => pim.book_mut(book).search = s,
+            PimMsg::Open(book, id) => pim.book_mut(book).open = id,
+            PimMsg::New(book) => {
+                let ui = pim.book_mut(book);
+                ui.draft = Some(Draft::default());
+                ui.editing = None;
+                return text_input::focus(cosmic::widget::Id::new(FIRST_ID));
+            }
+            PimMsg::EditContact(book, id) => {
+                if let Some(c) = pim.data.contact(id) {
+                    let d = Draft { first: c.first.clone(), last: c.last.clone(), phone: c.phone.clone(), email: c.email.clone() };
+                    let ui = pim.book_mut(book);
+                    ui.draft = Some(d);
+                    ui.editing = Some(id);
+                    return text_input::focus(cosmic::widget::Id::new(FIRST_ID));
+                }
+            }
+            PimMsg::Edit(book, f, v) => {
+                if let Some(d) = &mut pim.book_mut(book).draft {
+                    match f {
+                        Field::First => d.first = v,
+                        Field::Last => d.last = v,
+                        Field::Phone => d.phone = v,
+                        Field::Email => d.email = v,
+                    }
+                }
+            }
+            PimMsg::Save(book) => {
+                let editing = pim.book_mut(book).editing.take();
+                if let Some(d) = pim.book_mut(book).draft.take() {
+                    let empty = d.first.trim().is_empty() && d.last.trim().is_empty() && d.phone.trim().is_empty();
+                    if let Some(id) = editing {
+                        // Editing: update in place (a cleared-out form keeps
+                        // the contact as it was).
+                        if let Some(c) = pim.data.contacts.iter_mut().find(|c| c.id == id).filter(|_| !empty) {
+                            c.first = d.first.trim().into();
+                            c.last = d.last.trim().into();
+                            c.phone = d.phone.trim().into();
+                            c.email = d.email.trim().into();
+                            pim.data.save_contacts();
+                        }
+                        pim.book_mut(book).open = Some(id);
+                    } else if !empty {
+                        let id = pim.data.next_id.max(pim.data.contacts.iter().map(|c| c.id).max().unwrap_or(0) + 1);
+                        pim.data.next_id = id + 1;
+                        pim.data.contacts.push(Contact {
+                            id,
+                            first: d.first.trim().into(),
+                            last: d.last.trim().into(),
+                            phone: d.phone.trim().into(),
+                            email: d.email.trim().into(),
+                            favorite: false,
+                        });
+                        pim.data.save_contacts();
+                        pim.book_mut(book).open = Some(id);
+                    }
+                }
+            }
+            PimMsg::Cancel(book) => {
+                let ui = pim.book_mut(book);
+                ui.draft = None;
+                ui.editing = None;
+            }
+            PimMsg::Delete(book, id) => {
+                pim.data.contacts.retain(|c| c.id != id);
+                pim.data.save_contacts();
+                pim.book_mut(book).open = None;
+            }
+            PimMsg::Favorite(id) => {
+                if let Some(c) = pim.data.contacts.iter_mut().find(|c| c.id == id) {
+                    c.favorite = !c.favorite;
+                }
+                pim.data.save_contacts();
+            }
+            _ => {}
+        }
+        cosmic::app::Task::none()
+    }
+}
+
+impl Pim {
     pub fn book_mut(&mut self, book: Book) -> &mut BookUi {
         match book {
             Book::Contacts => &mut self.book,
@@ -721,6 +812,130 @@ pub fn parse_time(s: &str) -> Option<NaiveTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contacts_add_search_favourite_delete() {
+        use super::*;
+        let (_lock, home) = crate::test_home("contacts");
+        let file = home.join(".config/cos-mobile/contacts.tsv");
+        let mut pim = Pim::new();
+        assert_eq!(pim.data.contacts.len(), 8, "the examples on first run");
+
+        // Add one from the Contacts app; it opens on its card and is saved.
+        let _ = pim.contacts_update(PimMsg::New(Book::Contacts));
+        assert!(pim.book.draft.is_some());
+        for (f, v) in [(Field::First, " Wei "), (Field::Last, "Zhang"), (Field::Phone, "+65 9123 4567"), (Field::Email, "wei@example.com")] {
+            let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, f, v.into()));
+        }
+        let _ = pim.contacts_update(PimMsg::Save(Book::Contacts));
+        assert!(pim.book.draft.is_none());
+        let id = pim.book.open.expect("opens the new contact");
+        let c = pim.data.contact(id).unwrap();
+        assert_eq!((c.name().as_str(), c.phone.as_str(), c.favorite), ("Wei Zhang", "+65 9123 4567", false));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("Zhang"));
+
+        // A draft with no name or number is dropped; Cancel drops it too.
+        let _ = pim.contacts_update(PimMsg::New(Book::Phone));
+        let _ = pim.contacts_update(PimMsg::Edit(Book::Phone, Field::Email, "x@example.com".into()));
+        let _ = pim.contacts_update(PimMsg::Save(Book::Phone));
+        let _ = pim.contacts_update(PimMsg::New(Book::Phone));
+        let _ = pim.contacts_update(PimMsg::Cancel(Book::Phone));
+        assert_eq!(pim.data.contacts.len(), 9);
+        assert!(pim.phone_book.draft.is_none());
+
+        // Search by name or by digits, in any format; caller ID matches
+        // the number written differently.
+        let c = pim.data.contact(id).unwrap().clone();
+        assert!(c.matches("zha"));
+        assert!(c.matches("9123"));
+        assert!(c.matches("6591234567"));
+        assert!(!c.matches("sam"));
+        assert!(!c.matches("+"));
+        assert_eq!(pim.data.display("91234567"), "Wei Zhang");
+        assert_eq!(pim.data.display("+65 9999 0000"), "+65 9999 0000");
+        assert_eq!(pim.data.sorted().iter().filter(|c| c.matches("")).count(), 9);
+
+        // Sorted by last name: Blake, Chen, Fischer, ... Zhang last.
+        let names: Vec<String> = pim.data.sorted().iter().map(|c| c.last.clone()).collect();
+        assert_eq!(names.first().unwrap(), "Blake");
+        assert_eq!(names.last().unwrap(), "Zhang");
+
+        // Favourite, then reload: everything is still there.
+        let _ = pim.contacts_update(PimMsg::Favorite(id));
+        let again = Data::load();
+        assert_eq!(again.contacts.len(), 9);
+        let c = again.contact(id).unwrap();
+        assert!(c.favorite);
+        assert_eq!(c.email, "wei@example.com");
+
+        // Delete closes the card and is saved; a tab in a field can't
+        // break the file.
+        let _ = pim.contacts_update(PimMsg::Delete(Book::Contacts, id));
+        assert_eq!(pim.book.open, None);
+        let _ = pim.contacts_update(PimMsg::New(Book::Contacts));
+        let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, Field::First, "Tab\tName".into()));
+        let _ = pim.contacts_update(PimMsg::Save(Book::Contacts));
+        let again = Data::load();
+        assert_eq!(again.contacts.len(), 9);
+        assert!(again.contacts.iter().all(|c| c.last != "Zhang"), "the deleted one is gone");
+        assert!(pim.data.contact(id).is_none(), "its id isn't reused");
+        assert!(again.contacts.iter().any(|c| c.first == "Tab Name"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn contacts_edit_and_chinese_names() {
+        use super::*;
+        let (_lock, home) = crate::test_home("contacts-edit");
+        let mut pim = Pim::new();
+        let add = |pim: &mut Pim, first: &str, last: &str| {
+            let _ = pim.contacts_update(PimMsg::New(Book::Contacts));
+            let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, Field::First, first.into()));
+            let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, Field::Last, last.into()));
+            let _ = pim.contacts_update(PimMsg::Save(Book::Contacts));
+            pim.book.open.unwrap()
+        };
+
+        // Edit: the form starts filled in; Done updates the same contact.
+        let id = add(&mut pim, "Wei", "Zhang");
+        let n = pim.data.contacts.len();
+        let _ = pim.contacts_update(PimMsg::EditContact(Book::Contacts, id));
+        assert_eq!(pim.book.editing, Some(id));
+        assert_eq!(pim.book.draft.as_ref().unwrap().last, "Zhang");
+        let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, Field::Phone, "+65 8000 1234".into()));
+        let _ = pim.contacts_update(PimMsg::Save(Book::Contacts));
+        assert_eq!(pim.data.contacts.len(), n, "no duplicate");
+        assert_eq!(pim.book.open, Some(id));
+        assert_eq!(pim.book.editing, None);
+        assert_eq!(Data::load().contact(id).unwrap().phone, "+65 8000 1234");
+
+        // Cancel leaves it alone; clearing every field doesn't wipe it.
+        let _ = pim.contacts_update(PimMsg::EditContact(Book::Contacts, id));
+        let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, Field::First, "Changed".into()));
+        let _ = pim.contacts_update(PimMsg::Cancel(Book::Contacts));
+        let _ = pim.contacts_update(PimMsg::EditContact(Book::Contacts, id));
+        for f in [Field::First, Field::Last, Field::Phone] {
+            let _ = pim.contacts_update(PimMsg::Edit(Book::Contacts, f, String::new()));
+        }
+        let _ = pim.contacts_update(PimMsg::Save(Book::Contacts));
+        assert_eq!(pim.data.contact(id).unwrap().name(), "Wei Zhang");
+
+        // Chinese names sort and group by pinyin among the Latin ones;
+        // names starting with a digit or symbol go under # at the end.
+        let li = add(&mut pim, "娜", "李");
+        let wang = add(&mut pim, "芳", "王");
+        let num = add(&mut pim, "", "123");
+        let c = |id| pim.data.contact(id).unwrap().clone();
+        assert_eq!(c(li).section(), 'L');
+        assert_eq!(c(wang).section(), 'W');
+        assert_eq!(c(id).section(), 'Z');
+        assert_eq!(c(num).section(), '#');
+        let order: Vec<u32> = pim.data.sorted().iter().map(|c| c.id).collect();
+        let pos = |x| order.iter().position(|i| *i == x).unwrap();
+        assert!(pos(li) < pos(wang) && pos(wang) < pos(id) && pos(id) < pos(num));
+        assert!(c(li).matches("李"));
+        let _ = std::fs::remove_dir_all(home);
+    }
 
     #[test]
     fn times() {

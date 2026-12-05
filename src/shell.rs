@@ -177,7 +177,10 @@ pub enum Message {
     LabGesture(Gesture),
     LabClear,
     PhotoGesture(Gesture),
-    PhotoNext,
+    /// Photos: open a photo (None: the library), step through, delete.
+    PhotoOpen(Option<usize>),
+    PhotoStep(i32),
+    PhotoDelete,
     FilesOpen(usize),
     TermInput(String),
     TermSubmit,
@@ -230,6 +233,8 @@ pub struct App {
     pub dark: bool,
     pub accent: usize,
     pub show_touches: bool,
+    /// When the open app's screen settled (opened, nothing animating).
+    pub settled_since: Option<Instant>,
     pub wifi: bool,
     pub bluetooth: bool,
     pub airplane: bool,
@@ -579,6 +584,10 @@ impl App {
     // --- navigation -------------------------------------------------------
 
     pub fn launch(&mut self, kind: AppKind) {
+        // Photos lists the library fresh each time it comes up.
+        if kind == AppKind::Photos {
+            self.apps.photos_load();
+        }
         // Web apps open their site in the Browser.
         if let AppKind::Web(i) = kind {
             self.browser_launch_web(crate::apps::WEB_APPS[i as usize].url);
@@ -1099,6 +1108,7 @@ impl cosmic::Application for App {
             // Touch circles help with a mouse in the macOS simulator; a real
             // touchscreen doesn't need them.
             show_touches: cfg!(target_os = "macos"),
+            settled_since: None,
             wifi: true,
             bluetooth: true,
             airplane: false,
@@ -1288,10 +1298,27 @@ impl App {
                 }
                 self.music_tick();
                 self.camera_frame();
-                // Weather refreshes stale forecasts while it's open.
-                let weather = if self.current_app() == Some(AppKind::Weather) { self.weather_refresh(false) } else { Task::none() };
-                // Stocks refreshes quotes older than a minute while it shows.
-                let stocks = if self.app_shown() && self.current_app() == Some(AppKind::Stocks) { self.stocks_refresh() } else { Task::none() };
+                // Photos keeps its library current (a few files: cheap).
+                if self.current_app() == Some(AppKind::Photos) && self.app_shown() {
+                    self.apps.photos_load();
+                }
+                // Weather and Stocks load data only once their screen has
+                // settled (opened, nothing moving for a second), so fetching
+                // and the redraws it causes don't stutter the animations.
+                let settled = self.current_app().is_some()
+                    && self.app_t.target > 0.5
+                    && self.app_t.v > 0.999
+                    && !self.home_dragging
+                    && !self.locked
+                    && !self.animating();
+                self.settled_since = match (settled, self.settled_since) {
+                    (true, Some(t)) => Some(t),
+                    (true, None) => Some(Instant::now()),
+                    (false, _) => None,
+                };
+                let ready = self.settled_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(1));
+                let weather = if ready && self.current_app() == Some(AppKind::Weather) { self.weather_refresh(false) } else { Task::none() };
+                let stocks = if ready && self.current_app() == Some(AppKind::Stocks) { self.stocks_refresh() } else { Task::none() };
                 return Task::batch([layout, poll, self.browser_ensure(), shot, weather, stocks]);
             }
             Message::Monitor(m) => return self.on_monitor(m),
@@ -1409,7 +1436,9 @@ impl App {
             Message::LabGesture(g) => self.apps.lab_gesture(g),
             Message::LabClear => self.apps.lab_clear(),
             Message::PhotoGesture(g) => self.apps.photo_gesture(g),
-            Message::PhotoNext => self.apps.photo_next(),
+            Message::PhotoOpen(i) => self.apps.photo_open(i),
+            Message::PhotoStep(by) => self.apps.photo_step(by),
+            Message::PhotoDelete => self.apps.photo_delete(),
             Message::FilesOpen(i) => self.apps.files_open(i),
             Message::TermInput(s) => self.apps.term_input = s,
             Message::TermSubmit => {

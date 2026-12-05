@@ -259,7 +259,7 @@ impl AppKind {
             AppKind::Notes => (hex(0xfffdf5), hex(0xf2eee0)),
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
             AppKind::WhatsApp => (hex(0x5ee08a), hex(0x14a84b)),
-            AppKind::Mail => (hex(0x5ac8ff), hex(0x1a6ff5)),
+            AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
             AppKind::Web(i) => {
                 let (a, b) = WEB_APPS[i as usize].colors;
                 (hex(a), hex(b))
@@ -293,9 +293,10 @@ pub struct Apps {
     stroke_of: Vec<(u64, usize)>,
     pub live: Vec<(u64, Pt)>,
     pub last_gesture: String,
-    // Photos
-    pub photo: img::Handle,
-    photo_seed: u32,
+    // Photos: the pictures in ~/Pictures/cos-mobile (newest first), and
+    // the one open in the viewer.
+    pub photos: Vec<std::path::PathBuf>,
+    pub viewing: Option<usize>,
     pub zoom: f32,
     pub rotation: f32,
     pub pan: Pt,
@@ -322,8 +323,8 @@ impl Apps {
             stroke_of: Vec::new(),
             live: Vec::new(),
             last_gesture: "Touch with one or more fingers".into(),
-            photo: crate::widgets::generate_photo(1),
-            photo_seed: 1,
+            photos: Vec::new(),
+            viewing: None,
             zoom: 1.0,
             rotation: 0.0,
             pan: Pt::default(),
@@ -447,12 +448,40 @@ impl Apps {
         }
     }
 
-    pub fn photo_next(&mut self) {
-        self.photo_seed += 1;
-        self.photo = crate::widgets::generate_photo(self.photo_seed);
+    /// Re-reads the photo library (when Photos opens, and after the
+    /// camera saves one).
+    pub fn photos_load(&mut self) {
+        let open = self.viewing.and_then(|i| self.photos.get(i).cloned());
+        self.photos = photo_files();
+        self.viewing = open.and_then(|p| self.photos.iter().position(|x| *x == p));
+    }
+
+    /// Opens a photo in the viewer (None: back to the library).
+    pub fn photo_open(&mut self, i: Option<usize>) {
+        self.viewing = i.filter(|i| *i < self.photos.len());
         self.zoom = 1.0;
         self.rotation = 0.0;
         self.pan = Pt::default();
+    }
+
+    /// The next (+1) or previous (-1) photo in the viewer.
+    pub fn photo_step(&mut self, by: i32) {
+        if let Some(i) = self.viewing {
+            let n = self.photos.len() as i32;
+            if n > 0 {
+                self.photo_open(Some((i as i32 + by).rem_euclid(n) as usize));
+            }
+        }
+    }
+
+    /// Deletes the open photo from disk.
+    pub fn photo_delete(&mut self) {
+        let Some(i) = self.viewing else { return };
+        if let Some(p) = self.photos.get(i) {
+            let _ = std::fs::remove_file(p);
+        }
+        self.photos_load();
+        self.photo_open(if self.photos.is_empty() { None } else { Some(i.min(self.photos.len() - 1)) });
     }
 
     // Files ---------------------------------------------------------------
@@ -644,6 +673,107 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
     }
 }
 
+/// The folder Camera saves to and Photos shows.
+pub fn photo_dir() -> Option<std::path::PathBuf> {
+    Some(std::path::Path::new(&std::env::var_os("HOME")?).join("Pictures/cos-mobile"))
+}
+
+/// Pictures in the folder, newest first.
+fn photo_files() -> Vec<std::path::PathBuf> {
+    let Some(dir) = photo_dir() else { return vec![] };
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_lowercase().as_str(), "png" | "jpg" | "jpeg")))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    files.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Photos: a grid of square thumbnails, and a viewer that shows a photo
+/// at its own shape (pinch to zoom and rotate, double-tap to zoom).
+fn photos_view(app: &App) -> Element<'_, Message> {
+    let a = &app.apps;
+    let white = Color::WHITE;
+    let blue = ios::hex(0x0a84ff);
+    if let Some(i) = a.viewing.filter(|i| *i < a.photos.len()) {
+        let handle = img::Handle::from_path(&a.photos[i]);
+        let view = touch_surface(photo(handle, a.zoom, a.rotation, a.pan))
+            .accept(Accept { edges: false, long_press: false, pan3: false, ..Accept::ALL })
+            .edges(false)
+            .on_gesture(Message::PhotoGesture);
+        let name = a.photos[i].file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        return column![
+            row![
+                ios::link("‹ Library", blue, Message::PhotoOpen(None)),
+                container(
+                    column![
+                        ios::t(format!("{} of {}", i + 1, a.photos.len()), 17.0, Weight::Semibold, white),
+                        ios::t(name, 12.0, Weight::Normal, ios::alpha(white, 0.6)),
+                    ]
+                    .align_x(Alignment::Center)
+                )
+                .center_x(Length::Fill),
+                ios::flat(icons::icon(TRASH, blue, 22.0), Color::TRANSPARENT, Color::TRANSPARENT, 8.0, Message::PhotoDelete).padding(8),
+            ]
+            .align_y(Alignment::Center)
+            .padding([6, 12]),
+            container(view).width(Length::Fill).height(Length::Fill),
+            row![
+                ios::link("‹ Previous", blue, Message::PhotoStep(-1)),
+                container(ios::t(format!("{:.0}%", a.zoom * 100.0), 13.0, Weight::Normal, ios::alpha(white, 0.6))).center_x(Length::Fill),
+                ios::link("Next ›", blue, Message::PhotoStep(1)),
+            ]
+            .align_y(Alignment::Center)
+            .padding([6, 20]),
+        ]
+        .into();
+    }
+    let count = match a.photos.len() {
+        0 => "No photos".to_string(),
+        1 => "1 photo".to_string(),
+        n => format!("{n} photos"),
+    };
+    let header = column![ios::t("Library", 34.0, Weight::Bold, white), ios::t(count, 15.0, Weight::Normal, ios::alpha(white, 0.6))]
+        .spacing(2)
+        .padding([8, 16, 12, 16]);
+    if a.photos.is_empty() {
+        return column![
+            header,
+            container(
+                column![
+                    ios::t("No Photos", 22.0, Weight::Semibold, white),
+                    ios::t("Photos you take with Camera show up here.", 15.0, Weight::Normal, ios::alpha(white, 0.6)),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center)
+            )
+            .center(Length::Fill),
+        ]
+        .into();
+    }
+    // Three square thumbnails per row, 2 pt apart, cropped to the centre.
+    let side = ((app.size.width - 4.0) / 3.0).floor().max(40.0);
+    let mut grid = column![].spacing(2);
+    for (r, chunk) in a.photos.chunks(3).enumerate() {
+        let mut line = row![].spacing(2);
+        for (k, p) in chunk.iter().enumerate() {
+            let thumb = widget::image(img::Handle::from_path(p))
+                .content_fit(cosmic::iced::ContentFit::Cover)
+                .width(Length::Fixed(side))
+                .height(Length::Fixed(side));
+            line = line.push(widget::button::custom(thumb).padding(0).class(theme::Button::Text).on_press(Message::PhotoOpen(Some(r * 3 + k))));
+        }
+        grid = grid.push(line);
+    }
+    column![header, widget::scrollable(grid).height(Length::Fill)].into()
+}
+
+const TRASH: &str = r#"<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10.5 10.5v6M13.5 10.5v6"/>"#;
+
 /// Title and whether in-app back is possible.
 pub fn title(app: &App, kind: AppKind) -> (&'static str, bool) {
     match (kind, app.apps.folder) {
@@ -681,30 +811,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
             .spacing(10)
             .into()
         }
-        AppKind::Photos => {
-            let view = touch_surface(photo(&a.photo, a.zoom, a.rotation, a.pan))
-                .accept(Accept { edges: false, long_press: false, pan3: false, ..Accept::ALL })
-                .edges(false)
-                .on_gesture(Message::PhotoGesture);
-            let white = Color::WHITE;
-            column![
-                container(ios::t("Photos", 17.0, Weight::Semibold, white)).center_x(Length::Fill).padding([10, 0]),
-                container(view).width(Length::Fill).height(Length::Fill),
-                row![
-                    ios::t(
-                        format!("{:.0}%   {:+.0}°", a.zoom * 100.0, a.rotation.to_degrees()),
-                        13.0,
-                        Weight::Normal,
-                        ios::alpha(white, 0.6)
-                    ),
-                    widget::space::horizontal(),
-                    ios::link("Next", p.blue, Message::PhotoNext),
-                ]
-                .align_y(Alignment::Center)
-                .padding([4, 20]),
-            ]
-            .into()
-        }
+        AppKind::Photos => photos_view(app),
         AppKind::Files => {
             let folder_color = p.blue;
             let cells: Vec<ios::Cell<'_>> = match a.folder {

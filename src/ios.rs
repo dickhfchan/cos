@@ -10,12 +10,22 @@ use cosmic::{Element, theme};
 
 use crate::shell::{App, Message};
 
-/// Helvetica Neue ships with macOS and gives the classic iOS look; other
-/// systems fall back to the theme font automatically.
-pub const FAMILY: &str = "Helvetica Neue";
+/// The UI font. macOS: Helvetica Neue, for the classic iOS look. Linux
+/// (postmarketOS): Inter, the closest open match to Apple's SF Pro, from
+/// the `font-inter` package.
+pub const FAMILY: &str = if cfg!(target_os = "macos") { "Helvetica Neue" } else { "Inter" };
+
+/// Like SF Pro Display, Inter Display is drawn for large sizes (tighter
+/// spacing, finer details); Apple switches at 20 pt.
+pub const DISPLAY: &str = if cfg!(target_os = "macos") { "Helvetica Neue" } else { "Inter Display" };
 
 pub fn font(weight: Weight) -> Font {
     Font { family: Family::Name(FAMILY), weight, ..Font::DEFAULT }
+}
+
+/// The font for text of a given size: the display cut from 20 pt up.
+pub fn font_for(weight: Weight, size: f32) -> Font {
+    Font { family: Family::Name(if size >= 20.0 { DISPLAY } else { FAMILY }), weight, ..Font::DEFAULT }
 }
 
 // --- colours -----------------------------------------------------------------
@@ -113,7 +123,7 @@ impl Palette {
 // --- type --------------------------------------------------------------------
 
 pub fn t<'a>(s: impl Into<std::borrow::Cow<'a, str>> + 'a, size: f32, weight: Weight, color: Color) -> Element<'a, Message> {
-    text(s).size(size).font(font(weight)).class(theme::Text::Color(color)).into()
+    text(s).size(size).font(font_for(weight, size)).class(theme::Text::Color(color)).into()
 }
 
 pub fn large_title<'a>(p: &Palette, s: impl Into<std::borrow::Cow<'a, str>> + 'a) -> Element<'a, Message> {

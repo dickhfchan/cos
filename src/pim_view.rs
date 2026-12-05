@@ -431,12 +431,12 @@ fn book<'a>(app: &'a App, p: &Palette, which: Book) -> Element<'a, Message> {
         .data
         .sorted()
         .into_iter()
-        .filter(|c| q.is_empty() || c.name().to_lowercase().contains(&q) || crate::pim::norm(&c.phone).contains(&crate::pim::norm(&q)) && !crate::pim::norm(&q).is_empty())
+        .filter(|c| c.matches(&q))
         .collect();
     let mut list = column![];
     let mut letter = None;
     for c in &people {
-        let l = c.sort_key().chars().next().map(|ch| ch.to_ascii_uppercase()).unwrap_or('#');
+        let l = c.section();
         if letter != Some(l) {
             letter = Some(l);
             list = list.push(
@@ -529,7 +529,8 @@ fn contact_card<'a>(app: &'a App, p: &Palette, which: Book, c: &'a Contact) -> E
         )
         .padding([16, 16]),
     );
-    column![bar(Some(back_link(p, "Contacts", m(PimMsg::Open(which, None)))), None, None), widget::scrollable(col).height(Length::Fill)].into()
+    let edit = link(t("Edit", 17.0, Weight::Normal, p.blue), m(PimMsg::EditContact(which, c.id)));
+    column![bar(Some(back_link(p, "Contacts", m(PimMsg::Open(which, None)))), None, Some(edit)), widget::scrollable(col).height(Length::Fill)].into()
 }
 
 fn new_contact<'a>(app: &'a App, p: &Palette, which: Book) -> Element<'a, Message> {
@@ -545,7 +546,7 @@ fn new_contact<'a>(app: &'a App, p: &Palette, which: Book) -> Element<'a, Messag
     let done = link(t("Done", 17.0, Weight::Semibold, p.blue), m(PimMsg::Save(which)));
     let cancel = link(t("Cancel", 17.0, Weight::Normal, p.blue), m(PimMsg::Cancel(which)));
     column![
-        bar(Some(cancel), Some(t("New Contact", 17.0, Weight::Semibold, p.label)), Some(done)),
+        bar(Some(cancel), Some(t(if app.pim.book(which).editing.is_some() { "Edit Contact" } else { "New Contact" }, 17.0, Weight::Semibold, p.label)), Some(done)),
         container(avatar(if initials.is_empty() { "+".into() } else { initials }, 96.0)).center_x(Length::Fill).padding([8, 0, 16, 0]),
         input("First name", &d.first, Field::First),
         input("Last name", &d.last, Field::Last),

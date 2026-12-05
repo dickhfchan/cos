@@ -39,6 +39,7 @@ mail-parser = "0.11"
 webpki-roots = "1"
 nokhwa = { version = "0.10", features = ["input-native"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
 
 # The modem (ModemManager) and call audio (callaudiod) over D-Bus.
 [target.'cfg(target_os = "linux")'.dependencies]

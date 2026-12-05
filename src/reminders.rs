@@ -103,7 +103,13 @@ fn parse(input: &str) -> (String, Option<NaiveDate>) {
 
 impl App {
     pub fn reminders_update(&mut self, msg: RemMsg) -> cosmic::app::Task<Message> {
-        let s = &mut self.reminders;
+        self.reminders.update(msg)
+    }
+}
+
+impl RemState {
+    pub fn update(&mut self, msg: RemMsg) -> cosmic::app::Task<Message> {
+        let s = self;
         match msg {
             RemMsg::Toggle(id) => {
                 if let Some(r) = s.items.iter_mut().find(|r| r.id == id) {
@@ -223,6 +229,55 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn add_toggle_reload_clear() {
+        let (_lock, home) = crate::test_home("reminders");
+        let file = home.join(".config/cos-mobile/reminders.tsv");
+        let today = Local::now().date_naive();
+
+        // First run: four examples (one done), nothing written yet.
+        let mut s = RemState::new();
+        assert_eq!(s.items.len(), 4);
+        assert!(!file.exists());
+
+        // Adding parses the due word, clears the box and saves.
+        let _ = s.update(RemMsg::Input("Call Sam tomorrow".into()));
+        let _ = s.update(RemMsg::Add);
+        let r = s.items.last().unwrap();
+        assert_eq!((r.title.as_str(), r.due, r.done), ("Call Sam", today.succ_opt(), false));
+        assert!(s.input.is_empty());
+        assert!(file.exists());
+        let id = r.id;
+
+        // Blank input adds nothing; tabs can't break the file.
+        let _ = s.update(RemMsg::Input("   ".into()));
+        let _ = s.update(RemMsg::Add);
+        assert_eq!(s.items.len(), 5);
+        let _ = s.update(RemMsg::Input("a\tb".into()));
+        let _ = s.update(RemMsg::Add);
+        assert_eq!(s.items.len(), 6);
+
+        // Ticking it off survives a restart, with its due day.
+        let _ = s.update(RemMsg::Toggle(id));
+        let s2 = RemState::new();
+        assert_eq!(s2.items.len(), 6);
+        let r = s2.items.iter().find(|r| r.id == id).unwrap();
+        assert!(r.done);
+        assert_eq!(r.due, today.succ_opt());
+        assert!(s2.items.iter().any(|r| r.title == "a b"));
+
+        // Clear removes all done ones; Delete removes one.
+        let _ = s.update(RemMsg::ClearDone);
+        assert!(s.items.iter().all(|r| !r.done));
+        assert_eq!(s.items.len(), 4);
+        let first = s.items[0].id;
+        let _ = s.update(RemMsg::Delete(first));
+        assert_eq!(RemState::new().items.len(), 3);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn due_words() {
         let today = chrono::Local::now().date_naive();

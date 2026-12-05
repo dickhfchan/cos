@@ -27,7 +27,12 @@ name=cos-pmos-build$suffix
 image=cos-pmos-builder:$alpine
 docker image inspect "$image" >/dev/null 2>&1 || image=alpine:$alpine
 docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" --platform linux/arm64 \
+# A Servo build can use more memory than the VM has. Cap the container's RAM
+# (the rest pages to swap) so the VM itself stays up; see the colima swap
+# file in docs. MEM and SWAP override.
+limits=
+[ "$browser" = 1 ] && limits="--memory ${MEM:-6g} --memory-swap ${SWAP:-20g}"
+docker run -d --name "$name" --platform linux/arm64 $limits \
     -v "cos-target-$alpine$suffix":/target -v cos-cargo:/root/.cargo "$image" sleep 21600 >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1' EXIT
 docker exec "$name" apk add -q rust cargo pkgconf build-base clang-dev linux-headers \
@@ -43,9 +48,9 @@ docker exec "$name" mkdir -p /build
 # Only tracked and new (not ignored) files: the source, not target/.
 { git ls-files; git ls-files --others --exclude-standard; } | tar -cf - -T - | docker exec -i "$name" tar -xf - -C /build
 flags="--release --no-default-features --features camera"
-# SpiderMonkey's C++ needs about 2 GB per compile job: fewer jobs fit in an
-# 8 GB VM (JOBS overrides).
-[ "$browser" = 1 ] && flags="--release -j ${JOBS:-3}"
+# SpiderMonkey's C++ needs about 2 GB per compile job: only 2 fit in an
+# 8 GB VM (JOBS overrides). Cargo's -j also limits mozjs's own make.
+[ "$browser" = 1 ] && flags="--release -j ${JOBS:-2}"
 if [ "${1:-}" = test ]; then
     docker exec -w /build -e CARGO_TARGET_DIR=/target "$name" cargo test $flags
 fi

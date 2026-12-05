@@ -35,6 +35,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
+    Qq,
+    NetEase,
     Gmail,
     ICloud,
     Yahoo,
@@ -42,10 +44,12 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [Provider::Gmail, Provider::ICloud, Provider::Yahoo, Provider::Other];
+    pub const ALL: [Provider; 6] = [Provider::Qq, Provider::NetEase, Provider::Gmail, Provider::ICloud, Provider::Yahoo, Provider::Other];
 
     fn name(self) -> &'static str {
         match self {
+            Provider::Qq => "QQ Mail",
+            Provider::NetEase => "163 Mail",
             Provider::Gmail => "Gmail",
             Provider::ICloud => "iCloud Mail",
             Provider::Yahoo => "Yahoo Mail",
@@ -55,6 +59,8 @@ impl Provider {
 
     fn key(self) -> &'static str {
         match self {
+            Provider::Qq => "qq",
+            Provider::NetEase => "163",
             Provider::Gmail => "gmail",
             Provider::ICloud => "icloud",
             Provider::Yahoo => "yahoo",
@@ -69,6 +75,8 @@ impl Provider {
     /// (IMAP host, IMAP port, SMTP host, SMTP port).
     fn servers(self) -> Option<(&'static str, u16, &'static str, u16)> {
         match self {
+            Provider::Qq => Some(("imap.qq.com", 993, "smtp.qq.com", 465)),
+            Provider::NetEase => Some(("imap.163.com", 993, "smtp.163.com", 465)),
             Provider::Gmail => Some(("imap.gmail.com", 993, "smtp.gmail.com", 465)),
             Provider::ICloud => Some(("imap.mail.me.com", 993, "smtp.mail.me.com", 587)),
             Provider::Yahoo => Some(("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465)),
@@ -76,9 +84,36 @@ impl Provider {
         }
     }
 
+    /// One line under the name in the provider list.
+    fn note(self) -> &'static str {
+        match self {
+            Provider::Qq | Provider::NetEase => "Works in mainland China",
+            Provider::Gmail => "Blocked on mainland China networks",
+            Provider::ICloud => "Apple ID mail",
+            Provider::Yahoo => "Yahoo account",
+            Provider::Other => "Any IMAP and SMTP server",
+        }
+    }
+
+    /// The provider's badge: its logo on a rounded tile, drawn once and
+    /// cached (Provider::ALL order).
+    fn badge<'a>(self, size: f32) -> Element<'a, Message> {
+        static BADGES: std::sync::LazyLock<Vec<widget::svg::Handle>> = std::sync::LazyLock::new(|| {
+            BADGE_SVG.iter().map(|s| widget::svg::Handle::from_memory(s.as_bytes())).collect()
+        });
+        let i = Provider::ALL.iter().position(|p| *p == self).unwrap_or(Provider::ALL.len() - 1);
+        widget::svg(BADGES[i].clone()).width(Length::Fixed(size)).height(Length::Fixed(size)).into()
+    }
+
     /// Where to make an app password, shown under the sign-in form.
     fn help(self) -> &'static str {
         match self {
+            Provider::Qq => {
+                "QQ Mail needs an authorization code (授权码), not your QQ password. In QQ Mail on the web, open Settings › Account, turn on IMAP/SMTP and generate one."
+            }
+            Provider::NetEase => {
+                "163 Mail needs an authorization code (授权码). In 163 Mail on the web, open Settings › POP3/SMTP/IMAP, turn on IMAP/SMTP and get one."
+            }
             Provider::Gmail => {
                 "Gmail needs an app password, not your Google password. Turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords."
             }
@@ -782,6 +817,20 @@ impl App {
 // --- view ----------------------------------------------------------------------
 
 const BLUE: u32 = 0x1a82fb;
+
+// Provider badges, 100x100, in Provider::ALL order: QQ, 163, Gmail,
+// iCloud, Yahoo, Other. The trademarks belong to their owners and are shown
+// only to name the provider. The QQ and iCloud outlines are from Simple
+// Icons (CC0); the colouring, the 163 and Yahoo marks and the envelope are
+// drawn here.
+const BADGE_SVG: [&str; 6] = [
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1f2f6"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><g transform="translate(19 16) scale(2.6)"><path fill="#111" d="M21.395 15.035a40 40 0 0 0-.803-2.264l-1.079-2.695c.001-.032.014-.562.014-.836C19.526 4.632 17.351 0 12 0S4.474 4.632 4.474 9.241c0 .274.013.804.014.836l-1.08 2.695a39 39 0 0 0-.802 2.264c-1.021 3.283-.69 4.643-.438 4.673.54.065 2.103-2.472 2.103-2.472 0 1.469.756 3.387 2.394 4.771-.612.188-1.363.479-1.845.835-.434.32-.379.646-.301.778.343.578 5.883.369 7.482.189 1.6.18 7.14.389 7.483-.189.078-.132.132-.458-.301-.778-.483-.356-1.233-.646-1.846-.836 1.637-1.384 2.393-3.302 2.393-4.771 0 0 1.563 2.537 2.103 2.472.251-.03.581-1.39-.438-4.673"/><path fill="#fff" d="M7.2 12.6c-.3 1.4-.4 2.6-.3 3.8.3 2.9 2.4 4.6 5.1 4.6s4.8-1.7 5.1-4.6c.1-1.2 0-2.4-.3-3.8z"/><ellipse cx="10.1" cy="7.6" rx="1.25" ry="1.85" fill="#fff"/><ellipse cx="13.9" cy="7.6" rx="1.25" ry="1.85" fill="#fff"/><ellipse cx="10.35" cy="7.9" rx=".55" ry=".85" fill="#111"/><ellipse cx="13.65" cy="7.9" rx=".55" ry=".85" fill="#111"/><path fill="#ffc21a" d="M9.4 10.2q2.6-.9 5.2 0-.9 1.6-2.6 1.6t-2.6-1.6z"/><path fill="#eb1923" d="M5.9 11.6q6.1 1.9 12.2 0l.3 1.3q-6.4 2.1-12.8 0z"/><path fill="#eb1923" d="M14.6 12.9l2.3-.2.6 3.6-2.3.4z"/><ellipse cx="7.6" cy="22.6" rx="3.4" ry="1.25" fill="#ffc21a"/><ellipse cx="16.4" cy="22.6" rx="3.4" ry="1.25" fill="#ffc21a"/></g><rect x="0.5" y="0.5" width="99" height="99" rx="23.5" fill="none" stroke="#000" stroke-opacity=".12"/></svg>"##,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5a5f"/><stop offset="1" stop-color="#d0121b"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><g fill="none" stroke="#fff" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 42l6-4v26"/><path d="M52 38.5Q41 45 40.5 55.5"/><circle cx="47.5" cy="56.5" r="7.5"/><path d="M63 38.5h13l-7.5 8.5q9 0 9 8.5 0 8.5-8.5 8.5-4.5 0-7-2.5"/></g></svg>"##,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1f2f6"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><g transform="translate(20 27) scale(0.6818)"><g transform="translate(-52 -42)"><path fill="#4285f4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6"/><path fill="#34a853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15"/><path fill="#fbbc04" d="M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2"/><path fill="#ea4335" d="M72 74V48l24 18 24-18v26L96 92"/><path fill="#c5221f" d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2"/></g></g><rect x="0.5" y="0.5" width="99" height="99" rx="23.5" fill="none" stroke="#000" stroke-opacity=".12"/></svg>"##,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1f2f6"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><defs><linearGradient id="ic" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ec2ff"/><stop offset="1" stop-color="#1a73f0"/></linearGradient></defs><g transform="translate(18 18) scale(2.6667)"><path fill="url(#ic)" d="M13.762 4.29a6.51 6.51 0 0 0-5.669 3.332 3.571 3.571 0 0 0-1.558-.36 3.571 3.571 0 0 0-3.516 3A4.918 4.918 0 0 0 0 14.796a4.918 4.918 0 0 0 4.92 4.914 4.93 4.93 0 0 0 .617-.045h14.42c2.305-.272 4.041-2.258 4.043-4.589v-.009a4.594 4.594 0 0 0-3.727-4.508 6.51 6.51 0 0 0-6.511-6.27z"/></g><rect x="0.5" y="0.5" width="99" height="99" rx="23.5" fill="none" stroke="#000" stroke-opacity=".12"/></svg>"##,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f45ff"/><stop offset="1" stop-color="#5b00cf"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><g fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M27 33l13 18 13-18M40 51v17"/><path d="M69 31v22"/></g><circle cx="69" cy="66" r="4.6" fill="#fff"/></svg>"##,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a4adbb"/><stop offset="1" stop-color="#6d7686"/></linearGradient></defs><rect width="100" height="100" rx="24" fill="url(#t)"/><defs><linearGradient id="ob" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#e4e9f1"/></linearGradient></defs><rect x="18" y="29" width="64" height="44" rx="7" fill="url(#ob)"/><path d="M19 30l27.5 22q3.5 2.8 7 0L81 30" fill="none" stroke="#9aa5b6" stroke-width="2.4" stroke-linejoin="round"/><path d="M19.5 72l23-19M80.5 72l-23-19" stroke="#c0c8d4" stroke-width="2" stroke-linecap="round"/></svg>"##,
+];
 const COMPOSE: &str = r#"<path d="M19 13.5V19a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 19V7a1.5 1.5 0 0 1 1.5-1.5H11"/><path d="M17.5 4.5l2 2L12 14l-2.8.8.8-2.8z"/>"#;
 const TRASH: &str = r#"<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10.5 10.5v6M13.5 10.5v6"/>"#;
 const REPLY: &str = r#"<path d="M10 7L4.5 12 10 17M5 12h9a5.5 5.5 0 0 1 5.5 5.5V19"/>"#;
@@ -838,7 +887,14 @@ fn setup<'a>(app: &'a App, p: &ios::Palette) -> Element<'a, Message> {
         // Step 1: pick the provider.
         let cells = Provider::ALL
             .into_iter()
-            .map(|pr| ios::cell(ios::body(p, pr.name())).chevron().on_press(Message::Mail(MailMsg::Provider(pr))))
+            .map(|pr| {
+                // Roomy rows: 14 pt above and below each badge, and a wider
+                // gap between the badge and the name.
+                ios::cell(column![t(pr.name(), 21.0, Weight::Semibold, p.label), t(pr.note(), 15.0, Weight::Normal, p.secondary)].spacing(4).into())
+                    .icon(container(pr.badge(52.0)).padding([14, 6, 14, 0]).into())
+                    .chevron()
+                    .on_press(Message::Mail(MailMsg::Provider(pr)))
+            })
             .collect();
         return column![
             container(t("Mail", 34.0, Weight::Bold, p.label)).padding([52, 16, 4, 16]),
@@ -913,7 +969,7 @@ fn setup<'a>(app: &'a App, p: &ios::Palette) -> Element<'a, Message> {
         ]
         .align_y(Alignment::Center)
         .padding([44, 8, 0, 8]),
-        container(t(provider.name(), 34.0, Weight::Bold, p.label)).padding([0, 16, 12, 16]),
+        row![provider.badge(56.0), t(provider.name(), 34.0, Weight::Bold, p.label)].spacing(12).align_y(Alignment::Center).padding([0, 16, 12, 16]),
         widget::scrollable(body.padding([0, 0, 24, 0])).height(Length::Fill),
     ]
     .into()

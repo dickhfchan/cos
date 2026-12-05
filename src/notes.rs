@@ -99,7 +99,13 @@ impl NotesState {
 
 impl App {
     pub fn notes_update(&mut self, msg: NotesMsg) -> cosmic::app::Task<Message> {
-        let s = &mut self.notes;
+        self.notes.update(msg)
+    }
+}
+
+impl NotesState {
+    pub fn update(&mut self, msg: NotesMsg) -> cosmic::app::Task<Message> {
+        let s = self;
         match msg {
             NotesMsg::Open(id) => {
                 // Leaving an empty note discards it.
@@ -111,6 +117,8 @@ impl App {
                         }
                     }
                 }
+                // Most recently edited first, as on startup.
+                s.notes.sort_by_key(|n| -n.modified);
                 s.open = id;
                 if let Some(n) = id.and_then(|id| s.notes.iter().find(|n| n.id == id)) {
                     s.editor = text_editor::Content::with_text(&n.text);
@@ -148,7 +156,9 @@ impl App {
         }
         cosmic::app::Task::none()
     }
+}
 
+impl App {
     pub fn notes_back(&mut self) -> bool {
         if self.notes.open.is_some() {
             let _ = self.notes_update(NotesMsg::Open(None));
@@ -256,4 +266,68 @@ pub fn view(app: &App) -> Element<'_, Message> {
         bottom,
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cosmic::iced::widget::text_editor::{Action, Edit};
+
+    fn type_text(s: &mut NotesState, text: &str) {
+        for c in text.chars() {
+            let e = if c == '\n' { Edit::Enter } else { Edit::Insert(c) };
+            let _ = s.update(NotesMsg::Edit(Action::Edit(e)));
+        }
+    }
+
+    #[test]
+    fn write_reload_discard_delete() {
+        let (_lock, home) = crate::test_home("notes");
+        let d = home.join(".config/cos-mobile/notes");
+
+        // First run: a welcome note, saved.
+        let mut s = NotesState::new();
+        assert_eq!(s.notes.len(), 1);
+        assert!(d.join("1.txt").exists());
+
+        // A new note is saved as you type; first line is the title.
+        let _ = s.update(NotesMsg::New);
+        assert_eq!(s.open, Some(2));
+        assert!(!d.join("2.txt").exists(), "nothing written before typing");
+        type_text(&mut s, "Shopping\nmilk\neggs");
+        let saved = std::fs::read_to_string(d.join("2.txt")).unwrap();
+        assert_eq!(saved.trim_end(), "Shopping\nmilk\neggs");
+        let n = s.notes.iter().find(|n| n.id == 2).unwrap();
+        assert_eq!(n.title(), "Shopping");
+        assert_eq!(n.preview(), "milk eggs");
+        let _ = s.update(NotesMsg::Open(None));
+        assert_eq!(s.notes.len(), 2, "a note with text is kept on leaving");
+
+        // It survives a restart, newest first; editing it again saves.
+        let mut s = NotesState::new();
+        assert_eq!(s.notes.len(), 2);
+        assert!(s.notes.iter().any(|n| n.title() == "Shopping"));
+        let _ = s.update(NotesMsg::Open(Some(2)));
+        let _ = s.update(NotesMsg::Edit(Action::Move(cosmic::iced::widget::text_editor::Motion::DocumentEnd)));
+        type_text(&mut s, "\nbread");
+        assert!(std::fs::read_to_string(d.join("2.txt")).unwrap().contains("bread"));
+        s.notes.iter_mut().find(|n| n.id == 1).unwrap().modified -= 60;
+        let _ = s.update(NotesMsg::Open(None));
+        assert_eq!(s.notes[0].id, 2, "the edited note moves to the top");
+
+        // An empty new note is thrown away on leaving.
+        let _ = s.update(NotesMsg::New);
+        assert_eq!(s.notes.len(), 3);
+        let _ = s.update(NotesMsg::Open(None));
+        assert_eq!(s.notes.len(), 2);
+        assert!(!d.join("3.txt").exists());
+
+        // Delete removes the file; the welcome note doesn't come back.
+        let _ = s.update(NotesMsg::Delete(2));
+        let _ = s.update(NotesMsg::Delete(1));
+        assert!(s.notes.is_empty());
+        assert!(!d.join("2.txt").exists());
+        assert!(NotesState::new().notes.is_empty());
+        let _ = std::fs::remove_dir_all(home);
+    }
 }
