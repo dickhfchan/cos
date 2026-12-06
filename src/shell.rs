@@ -706,6 +706,10 @@ impl App {
             self.weather.list = false;
             return;
         }
+        if self.current_app() == Some(AppKind::Weather) && self.weather.day.is_some() {
+            self.weather.day = None;
+            return;
+        }
         if self.current_app() == Some(AppKind::Music) && self.music.now_playing {
             self.music.now_playing = false;
             return;

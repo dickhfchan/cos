@@ -60,11 +60,19 @@ pub struct Hour {
 pub struct Day {
     /// "Today", "Sat", …
     pub label: String,
+    /// "Saturday 6 December".
+    pub date: String,
     pub lo: f32,
     pub hi: f32,
     pub code: u8,
     /// Highest chance of rain that day, %.
     pub rain: Option<u8>,
+    /// The day's hours (today's from now on): hourly from Open-Meteo,
+    /// 3-hourly from wttr.in.
+    pub hours: Vec<Hour>,
+    /// "06:41"; empty if unknown.
+    pub sunrise: String,
+    pub sunset: String,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +81,8 @@ pub enum WeatherMsg {
     Metric(Metric),
     Loaded(String, Result<Forecast, String>),
     Select(usize),
+    /// Open one day's hour-by-hour forecast, or close it (None).
+    Day(Option<usize>),
     List(bool),
     Query(String),
     Search,
@@ -96,6 +106,8 @@ pub struct WeatherState {
     /// Per city (keyed by name): the forecast or an error, and when.
     pub forecasts: Vec<(String, Result<Forecast, String>, Instant)>,
     pub selected: usize,
+    /// The day whose hours are shown, from the 10-day list.
+    pub day: Option<usize>,
     pub list: bool,
     pub query: String,
     pub results: Option<Result<Vec<City>, String>>,
@@ -110,6 +122,7 @@ impl WeatherState {
             cities: load_cities(),
             forecasts: Vec::new(),
             selected: 0,
+            day: None,
             list: false,
             query: String::new(),
             results: None,
@@ -230,32 +243,49 @@ fn fetch_open_meteo(city: &City) -> Result<Forecast, String> {
             }
         })
         .collect();
+    let hour_at = |i: usize, label: String| {
+        let hh = times[i].get(11..13).unwrap_or("");
+        Hour {
+            label,
+            hour: hh.parse().unwrap_or(0),
+            temp: num(&h["temperature_2m"][i]),
+            code: h["weather_code"][i].as_u64().unwrap_or(0) as u8,
+            day: h["is_day"][i].as_u64() == Some(1),
+            rain: pct(&h["precipitation_probability"][i]),
+            wind: num(&h["wind_speed_10m"][i]),
+        }
+    };
     let d = &v["daily"];
+    let clock = |v: &Value| v.as_str().and_then(|s| s.get(11..16)).unwrap_or("").to_string();
     let days = d["time"]
         .as_array()
         .map(|a| {
             a.iter()
                 .enumerate()
                 .map(|(i, day)| {
-                    let label = if i == 0 {
-                        "Today".to_string()
-                    } else {
-                        chrono::NaiveDate::parse_from_str(day.as_str().unwrap_or(""), "%Y-%m-%d")
-                            .map(|d| d.format("%a").to_string())
-                            .unwrap_or_default()
-                    };
+                    let ymd = day.as_str().unwrap_or("");
+                    let date = chrono::NaiveDate::parse_from_str(ymd, "%Y-%m-%d").ok();
+                    let label = if i == 0 { "Today".to_string() } else { date.map(|d| d.format("%a").to_string()).unwrap_or_default() };
+                    // This day's hours; today's from the current one.
+                    let hours = (0..times.len())
+                        .filter(|&j| times[j].starts_with(ymd) && (i > 0 || j >= start))
+                        .map(|j| hour_at(j, if j == start { "Now".to_string() } else { times[j].get(11..13).unwrap_or("").to_string() }))
+                        .collect();
                     Day {
                         label,
+                        date: date.map(|d| d.format("%A %-d %B").to_string()).unwrap_or_default(),
                         lo: num(&d["temperature_2m_min"][i]),
                         hi: num(&d["temperature_2m_max"][i]),
                         code: d["weather_code"][i].as_u64().unwrap_or(0) as u8,
                         rain: pct(&d["precipitation_probability_max"][i]),
+                        hours,
+                        sunrise: clock(&d["sunrise"][i]),
+                        sunset: clock(&d["sunset"][i]),
                     }
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let clock = |v: &Value| v.as_str().and_then(|s| s.get(11..16)).unwrap_or("").to_string();
     Ok(Forecast {
         temp: num(&cur["temperature_2m"]),
         feels: num(&cur["apparent_temperature"]),
@@ -356,7 +386,38 @@ fn parse_wttr(v: &Value, lon: f64, utc_now: chrono::NaiveDateTime) -> Result<For
             // The day's weather: the midday slot's code.
             let noon = d["hourly"].as_array().and_then(|a| a.get(4)).map(|h| code(&h["weatherCode"])).unwrap_or(3);
             let rain = d["hourly"].as_array().map(|a| a.iter().map(|h| num(&h["chanceofrain"]) as u8).max().unwrap_or(0));
-            Some(Day { label, lo: num(&d["mintempC"]), hi: num(&d["maxtempC"]), code: noon, rain })
+            // Its 3-hour slots; today's from the one containing now.
+            let mut hours: Vec<Hour> = Vec::new();
+            for h in d["hourly"].as_array().into_iter().flatten() {
+                let hhmm: u32 = h["time"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let at = date.and_hms_opt(hhmm / 100, 0, 0).unwrap_or_default();
+                if at + chrono::Duration::hours(3) <= local_now {
+                    continue;
+                }
+                let now = date == today && hours.is_empty();
+                hours.push(Hour {
+                    label: if now { "Now".to_string() } else { format!("{:02}", hhmm / 100) },
+                    hour: hhmm / 100,
+                    temp: num(&h["tempC"]),
+                    code: code(&h["weatherCode"]),
+                    day: is_day(d, hhmm / 100 * 60),
+                    rain: Some(num(&h["chanceofrain"]).clamp(0.0, 100.0) as u8),
+                    wind: num(&h["windspeedKmph"]),
+                });
+            }
+            let hm = |m: Option<u32>| m.map(|m| format!("{:02}:{:02}", m / 60, m % 60)).unwrap_or_default();
+            let (rise, set) = sun(d);
+            Some(Day {
+                label,
+                date: date.format("%A %-d %B").to_string(),
+                lo: num(&d["mintempC"]),
+                hi: num(&d["maxtempC"]),
+                code: noon,
+                rain,
+                hours,
+                sunrise: hm(rise),
+                sunset: hm(set),
+            })
         })
         .collect();
     let first = &days_v[0];
@@ -517,7 +578,9 @@ impl App {
             WeatherMsg::Select(i) => {
                 w.selected = i.min(w.cities.len().saturating_sub(1));
                 w.list = false;
+                w.day = None;
             }
+            WeatherMsg::Day(d) => w.day = d,
             WeatherMsg::List(on) => {
                 w.list = on;
                 w.results = None;
@@ -686,6 +749,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let w = &app.weather;
     let Some(city) = w.cities.get(w.selected) else { return list(app) };
+    if let (Some(i), Some(Ok(f))) = (w.day, w.forecast(city)) {
+        if let Some(d) = f.days.get(i) {
+            return day_view(d);
+        }
+    }
     let white = Color::WHITE;
     let dim = Color::from_rgba(1.0, 1.0, 1.0, 0.72);
     let cyan = ios::hex(0x8fe3ff);
@@ -876,17 +944,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     icon = icon.push(t(format!("{r}%"), 15.0, Weight::Semibold, cyan));
                 }
                 days = days.push(line());
+                // Tapping a day shows its hours.
                 days = days.push(
-                    row![
-                        container(t(d.label.clone(), 22.0, Weight::Medium, white)).width(Length::Fixed(82.0)),
-                        container(icon).width(Length::Fixed(58.0)).center_x(Length::Fixed(58.0)),
-                        container(t(deg(d.lo), 22.0, Weight::Medium, dim)).width(Length::Fixed(54.0)),
-                        container(bar).width(Length::Fill),
-                        container(t(deg(d.hi), 22.0, Weight::Medium, white)).align_right(Length::Fixed(58.0)),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center)
-                    .padding([4, 0]),
+                    ios::flat(
+                        row![
+                            container(t(d.label.clone(), 22.0, Weight::Medium, white)).width(Length::Fixed(82.0)),
+                            container(icon).width(Length::Fixed(58.0)).center_x(Length::Fixed(58.0)),
+                            container(t(deg(d.lo), 22.0, Weight::Medium, dim)).width(Length::Fixed(54.0)),
+                            container(bar).width(Length::Fill),
+                            container(t(deg(d.hi), 22.0, Weight::Medium, white)).align_right(Length::Fixed(58.0)),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                        .padding([4, 0]),
+                        Color::TRANSPARENT,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.1),
+                        10.0,
+                        Message::Weather(WeatherMsg::Day(Some(i))),
+                    )
+                    .width(Length::Fill),
                 );
             }
             col = col.push(card(days.into()));
@@ -922,10 +998,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .padding(3),
         )
     });
+    // The button stretches its content to fill it, so the icon sits in a
+    // centring container to keep its own size.
     let controls = row![
         widget::space::horizontal().width(Length::Fixed(58.0)),
         container(container(dots).padding([14, 20]).class(glass(28.0))).center_x(Length::Fill),
-        ios::flat(icons::icon(LIST, white, 26.0), Color::from_rgba(1.0, 1.0, 1.0, 0.24), Color::from_rgba(1.0, 1.0, 1.0, 0.34), 29.0, Message::Weather(WeatherMsg::List(true)))
+        ios::flat(container(icons::icon(LIST, white, 46.0)).center(Length::Fill), Color::from_rgba(1.0, 1.0, 1.0, 0.24), Color::from_rgba(1.0, 1.0, 1.0, 0.34), 29.0, Message::Weather(WeatherMsg::List(true)))
             .width(Length::Fixed(58.0))
             .height(Length::Fixed(58.0)),
     ]
@@ -937,6 +1015,87 @@ pub fn view(app: &App) -> Element<'_, Message> {
         svg(sky_art(code, day)).width(Length::Fill).height(Length::Fixed(560.0)).content_fit(cosmic::iced::ContentFit::Cover),
         widget::scrollable(container(body).padding([64, 16, 120, 16])).height(Length::Fill),
         container(controls).height(Length::Fill).align_bottom(Length::Fill).width(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// One day, hour by hour: opened by tapping it in the 10-day forecast.
+fn day_view(d: &Day) -> Element<'_, Message> {
+    let white = Color::WHITE;
+    let dim = Color::from_rgba(1.0, 1.0, 1.0, 0.72);
+    let cyan = ios::hex(0x8fe3ff);
+    let (top, bottom) = sky(d.code, true);
+    let card = |content: Element<'static, Message>| -> Element<'static, Message> {
+        container(content).padding([16, 18]).width(Length::Fill).class(ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.14), 24.0)).into()
+    };
+    let line = || -> Element<'static, Message> {
+        container(widget::space::horizontal()).width(Length::Fill).height(Length::Fixed(0.6)).class(ios::solid(Color::from_rgba(1.0, 1.0, 1.0, 0.25), 0.0)).into()
+    };
+
+    // "Monday" over "7 December"; "Today" over "Sunday 6 December".
+    let (title, subtitle) = match d.date.split_once(' ') {
+        Some((weekday, rest)) if d.label != "Today" => (weekday.to_string(), rest.to_string()),
+        _ => (d.label.clone(), d.date.clone()),
+    };
+    let mut summary = column![
+        t(describe(d.code), 24.0, Weight::Semibold, white),
+        t(format!("H:{}  L:{}", deg(d.hi), deg(d.lo)), 18.0, Weight::Medium, white),
+    ]
+    .spacing(4);
+    if let Some(r) = d.rain {
+        summary = summary.push(t(format!("Chance of rain: {r}%"), 16.0, Weight::Medium, cyan));
+    }
+    let mut col = column![
+        row![ios::link("‹ Back", white, Message::Weather(WeatherMsg::Day(None)))].padding([0, 0, 4, 0]),
+        t(title, 38.0, Weight::Bold, white),
+        t(subtitle, 17.0, Weight::Medium, dim),
+        card(row![svg(symbol(d.code, true)).width(64.0).height(64.0), summary].spacing(16).align_y(Alignment::Center).into()),
+    ]
+    .spacing(10);
+
+    if !d.sunrise.is_empty() || !d.sunset.is_empty() {
+        let sun = |rise: bool, at: &str| -> Element<'static, Message> {
+            row![
+                svg(sun_event(rise)).width(30.0).height(30.0),
+                column![t(if rise { "SUNRISE" } else { "SUNSET" }, 13.0, Weight::Semibold, dim), t(at.to_string(), 22.0, Weight::Normal, white)].spacing(2),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .into()
+        };
+        col = col.push(card(row![sun(true, &d.sunrise), sun(false, &d.sunset)].spacing(12).into()));
+    }
+
+    // Hour by hour: time, sky, temperature, chance of rain, wind.
+    let step = if d.hours.windows(2).any(|w| (w[1].hour + 24 - w[0].hour) % 24 == 3) { "3-HOURLY FORECAST" } else { "HOURLY FORECAST" };
+    let mut hours = column![t(step, 13.0, Weight::Semibold, dim)].spacing(8);
+    if d.hours.is_empty() {
+        hours = hours.push(t("No hourly forecast for this day yet.", 16.0, Weight::Normal, dim));
+    }
+    for h in &d.hours {
+        let label = if h.label == "Now" { "Now".to_string() } else { format!("{:02}:00", h.hour) };
+        let rain = h.rain.filter(|r| *r > 0).map(|r| format!("{r}%")).unwrap_or_default();
+        hours = hours.push(line());
+        hours = hours.push(
+            row![
+                container(t(label, 19.0, Weight::Medium, white)).width(Length::Fixed(68.0)),
+                svg(symbol(h.code, h.day)).width(30.0).height(30.0),
+                container(t(deg(h.temp), 21.0, Weight::Semibold, white)).width(Length::Fixed(64.0)).padding([0, 0, 0, 12]),
+                container(t(rain, 17.0, Weight::Semibold, cyan)).width(Length::Fill),
+                container(t(format!("{} km/h", h.wind.round() as i32), 17.0, Weight::Normal, dim)).align_right(Length::Fixed(84.0)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+    col = col.push(card(hours.into()));
+
+    cosmic::iced::widget::stack![
+        container(widget::space::horizontal()).width(Length::Fill).height(Length::Fill).class(gradient(top, bottom, 0.0)),
+        widget::scrollable(container(col).padding([56, 16, 40, 16])).height(Length::Fill),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -955,7 +1114,9 @@ fn gradient_h(a: Color, b: Color) -> theme::Container<'static> {
     })
 }
 
-const LIST: &str = r#"<path d="M8 6.5h12M8 12h12M8 17.5h12"/><circle cx="4" cy="6.5" r="1.2" fill="COLOR"/><circle cx="4" cy="12" r="1.2" fill="COLOR"/><circle cx="4" cy="17.5" r="1.2" fill="COLOR"/>"#;
+// The dots are filled, not stroked: the icon's 1.8 outline would add 0.9
+// around each one and make them much heavier than the lines.
+const LIST: &str = r#"<path d="M8 6.5h12M8 12h12M8 17.5h12"/><circle cx="4" cy="6.5" r="1.15" fill="COLOR" stroke="none"/><circle cx="4" cy="12" r="1.15" fill="COLOR" stroke="none"/><circle cx="4" cy="17.5" r="1.15" fill="COLOR" stroke="none"/>"#;
 
 fn list(app: &App) -> Element<'_, Message> {
     let p = ios::palette(app);
@@ -1081,5 +1242,11 @@ mod tests {
         assert_eq!(f.hours[1].hour, 15);
         let days: Vec<&str> = f.days.iter().map(|d| d.label.as_str()).collect();
         assert_eq!(days, vec!["Today", "Sat", "Sun"]);
+        // Each day keeps its own hours: today's from now, later days' all.
+        let hours = |d: &Day| d.hours.iter().map(|h| h.label.clone()).collect::<Vec<_>>();
+        assert_eq!(hours(&f.days[0]), vec!["Now", "15", "18", "21"]);
+        assert_eq!(hours(&f.days[1]), vec!["00", "03", "06", "09", "12", "15", "18", "21"]);
+        assert_eq!(f.days[1].date, "Saturday 5 December");
+        assert_eq!(f.days[0].sunset, "16:51");
     }
 }
