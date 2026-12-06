@@ -9,6 +9,7 @@ mod browser_app;
 mod desktop;
 mod gesture;
 mod home_edit;
+mod html_text;
 mod icons;
 mod ios;
 mod shell;

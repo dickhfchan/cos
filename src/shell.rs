@@ -1176,6 +1176,11 @@ impl cosmic::Application for App {
         if let Ok(screen) = std::env::var("COS_SCREEN") {
             app.open_screen(&screen);
         }
+        // COS_MAIL=<provider> opens Mail's sign-in form for it (gmail,
+        // outlook, ...); COS_MAIL=outlook-code also shows a sample code.
+        if let Ok(v) = std::env::var("COS_MAIL") {
+            app.mail.preview_sign_in(&v);
+        }
         // COS_URL loads a page in the Browser at startup.
         // Several URLs separated by `|` open as tabs; COS_TABS=1 starts in
         // the tab overview.

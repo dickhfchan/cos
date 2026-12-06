@@ -170,7 +170,7 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
         AppKind::Mail => (
             "Email, including Gmail",
             "Productivity",
-            "Read, reply to and write email over IMAP and SMTP. Gmail, iCloud and Yahoo are set up for you (they need an app password); any other provider works with its server names.",
+            "Read, reply to and write email over IMAP and SMTP. Gmail, iCloud and Yahoo are set up for you (they need an app password), Outlook signs in with Microsoft, and any other provider works with its server names.",
         ),
         AppKind::Calendar => (
             "Your days at a glance",
