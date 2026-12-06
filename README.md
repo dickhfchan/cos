@@ -100,6 +100,59 @@ the home screen.
   `messages.tsv`, `events.tsv`). On first run they start with a few
   fictional examples (555-01xx numbers).
 
+## Mail
+
+An email client over IMAP (reading) and SMTP (sending), in `src/mail.rs`.
+
+- **Accounts:** Gmail, iCloud Mail, Yahoo Mail and Outlook are preset. **Other**
+  takes any provider's IMAP server (TLS, port 993) and SMTP server (TLS on
+  465, or STARTTLS on 587).
+- **Gmail, iCloud and Yahoo need an app password,** not the account
+  password. For Gmail, turn on 2-Step Verification, then make one at
+  myaccount.google.com/apppasswords.
+- **Inbox:** the newest 50 messages, with unread dots and previews. Open,
+  reply, write and delete. Deleting moves Gmail messages to the Bin.
+- **HTML mail** is shown as text (`src/html_text.rs`): paragraphs,
+  headings, bullets and table rows keep their shape, links show their
+  site after the text, e.g. "Get API key (c.gle/…)", and images their
+  description. No images are loaded, so tracking pixels don't report that
+  you opened the email. HTML sent labelled as plain text is caught too.
+  Plain-text mail has its soft-wrapped lines joined and its long links
+  shortened the same way.
+- **New mail** is checked every 3 minutes. It posts a notification and
+  badges the icon. Only new messages are downloaded; for the rest, only
+  their read state is checked.
+- **Outlook** (Outlook.com, Hotmail, Live) signs in with Microsoft instead
+  of a password: Mail shows a code, you enter it at microsoft.com/link on any
+  device, and Mail keeps the refresh token Microsoft gives it. IMAP and SMTP
+  then use XOAUTH2. Deleting moves Outlook messages to Deleted Items.
+- **Not yet:** other folders, attachments (listed by name only) and Google
+  sign-in (OAuth).
+- The account is saved in `~/.config/cos-mobile/mail-account`, readable
+  only by you. The password, or Outlook's refresh token, is stored there in
+  plain text.
+- `cargo test -- --ignored gmail` checks the connection to Gmail's servers
+  with a made-up account; `cargo test -- --ignored outlook` checks the
+  XOAUTH2 exchange with Outlook's IMAP server using a made-up token.
+
+### Outlook: the Microsoft app ID
+
+Microsoft only signs in apps it knows, so Outlook needs a (free) app
+registration of your own:
+
+1. In the Microsoft Entra admin center (entra.microsoft.com), open
+   **App registrations › New registration**. Name it e.g. "cos Mail". Under
+   supported account types, choose one that includes **personal Microsoft
+   accounts**. No redirect URI is needed.
+2. In the new app's **Authentication** page, turn on **Allow public client
+   flows** and save.
+3. Copy the **Application (client) ID** from its Overview page, then either
+   build with `COS_OUTLOOK_CLIENT_ID=<id> cargo build`, or put the ID on the
+   phone in `~/.config/cos-mobile/outlook-client-id` (the file wins).
+
+Mail asks for `IMAP.AccessAsUser.All`, `SMTP.Send` and `offline_access` when
+you sign in; Microsoft shows them on its consent page.
+
 ## Music, Weather, Camera, Notes and Reminders
 
 - **Music** plays mp3, m4a/AAC, FLAC, Ogg and WAV files from `~/Music`

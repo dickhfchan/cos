@@ -23,7 +23,7 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 15] = [
+pub const DEFAULT_HOME: [AppKind; 16] = [
     AppKind::Calendar,
     AppKind::Photos,
     AppKind::Camera,
@@ -39,6 +39,7 @@ pub const DEFAULT_HOME: [AppKind; 15] = [
     AppKind::Store,
     AppKind::Terminal,
     AppKind::TouchLab,
+    AppKind::Mail,
 ];
 
 /// Apps added after the first saved app lists existed: a list saved
@@ -160,6 +161,11 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Productivity",
             "A checklist with due days: end a reminder with “today” or “tomorrow”.",
         ),
+        AppKind::Mail => (
+            "Email, including Gmail",
+            "Productivity",
+            "Read, reply to and write email over IMAP and SMTP. Gmail, iCloud and Yahoo are set up for you (they need an app password), Outlook signs in with Microsoft, and any other provider works with its server names.",
+        ),
         AppKind::Calendar => (
             "Your days at a glance",
             "Productivity",
@@ -185,6 +191,7 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Camera,
             AppKind::Notes,
             AppKind::Reminders,
+            AppKind::Mail,
             AppKind::Phone,
             AppKind::Messages,
             AppKind::Browser,

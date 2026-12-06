@@ -145,6 +145,7 @@ pub enum Message {
     Stocks(crate::stocks::StocksMsg),
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
+    Mail(crate::mail::MailMsg),
     Reminders(crate::reminders::RemMsg),
     Search(crate::search::SearchMsg),
     Settings(crate::settings::SetMsg),
@@ -253,6 +254,7 @@ pub struct App {
     pub stocks: crate::stocks::StocksState,
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
+    pub mail: crate::mail::MailState,
     pub reminders: crate::reminders::RemState,
     /// Home-screen apps (besides the dock), in order; set by the Store
     /// and saved across restarts.
@@ -600,6 +602,9 @@ impl App {
         self.end_edit();
         if k == AppKind::Browser {
             return self.browser_ensure();
+        }
+        if k == AppKind::Mail {
+            return self.mail_open();
         }
         Task::none()
     }
@@ -1096,6 +1101,7 @@ impl cosmic::Application for App {
             stocks: crate::stocks::StocksState::new(),
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
+            mail: crate::mail::MailState::new(),
             reminders: crate::reminders::RemState::new(),
             installed: Vec::new(),
             dock: Vec::new(),
@@ -1133,6 +1139,11 @@ impl cosmic::Application for App {
         if let Ok(screen) = std::env::var("COS_SCREEN") {
             app.open_screen(&screen);
         }
+        // COS_MAIL=<provider> opens Mail's sign-in form for it (gmail,
+        // outlook, ...); COS_MAIL=outlook-code also shows a sample code.
+        if let Ok(v) = std::env::var("COS_MAIL") {
+            app.mail.preview_sign_in(&v);
+        }
         // COS_URL loads a page in the Browser at startup.
         // Several URLs separated by `|` open as tabs; COS_TABS=1 starts in
         // the tab overview.
@@ -1151,6 +1162,9 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, s)| Message::Resized(s)),
         ];
         subs.push(self.browser_subscription());
+        if self.mail.account.is_some() {
+            subs.push(cosmic::iced::time::every(crate::mail::POLL).map(|_| Message::Mail(crate::mail::MailMsg::Poll)));
+        }
         if self.animating()
             || self.apps.stopwatch_running()
             || self.browser_animating()
@@ -1305,6 +1319,7 @@ impl App {
             Message::Stocks(m) => return self.stocks_update(m),
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
+            Message::Mail(m) => return self.mail_update(m),
             Message::Reminders(m) => return self.reminders_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {

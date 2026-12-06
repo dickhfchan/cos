@@ -37,6 +37,8 @@ pub enum AppKind {
     Camera,
     Notes,
     Reminders,
+    /// Email over IMAP/SMTP (see `mail.rs`).
+    Mail,
     /// The app store.
     Store,
     /// A web app from the store catalog (index into [`WEB_APPS`]); it opens
@@ -143,7 +145,8 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 19] = [
+    pub const ALL: [AppKind; 20] = [
+        AppKind::Mail,
         AppKind::Music,
         AppKind::Weather,
         AppKind::Stocks,
@@ -187,6 +190,7 @@ impl AppKind {
             AppKind::Camera => "Camera",
             AppKind::Notes => "Notes",
             AppKind::Reminders => "Reminders",
+            AppKind::Mail => "Mail",
             AppKind::Web(i) => WEB_APPS[i as usize].name,
         }
     }
@@ -207,6 +211,7 @@ impl AppKind {
                 | AppKind::Camera
                 | AppKind::Notes
                 | AppKind::Reminders
+                | AppKind::Mail
                 | AppKind::Web(_)
         )
     }
@@ -248,6 +253,7 @@ impl AppKind {
             AppKind::Camera => (hex(0xdcdce1), hex(0x9a9aa0)),
             AppKind::Notes => (hex(0xfffdf5), hex(0xf2eee0)),
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
+            AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
             AppKind::Web(i) => {
                 let (a, b) = WEB_APPS[i as usize].colors;
                 (hex(a), hex(b))
@@ -621,6 +627,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Camera
         | AppKind::Notes
         | AppKind::Reminders
+        | AppKind::Mail
         | AppKind::Settings => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
@@ -747,6 +754,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Camera => crate::camera::view(app),
         AppKind::Notes => crate::notes::view(app),
         AppKind::Reminders => crate::reminders::view(app),
+        AppKind::Mail => crate::mail::view(app),
         // Web apps run in the Browser and never show on their own.
         AppKind::Web(_) => crate::browser_app::view(app),
     }
