@@ -23,7 +23,7 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 18] = [
+pub const DEFAULT_HOME: [AppKind; 20] = [
     AppKind::Calendar,
     AppKind::Photos,
     AppKind::Camera,
@@ -40,6 +40,8 @@ pub const DEFAULT_HOME: [AppKind; 18] = [
     AppKind::Terminal,
     AppKind::TouchLab,
     AppKind::WhatsApp,
+    AppKind::WeChat,
+    AppKind::Alipay,
     AppKind::Mail,
     AppKind::Vpn,
 ];
@@ -173,6 +175,11 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Social",
             "Opens the real WeChat for Android. cos runs Android apps with Waydroid on Linux (the phone); save WeChat's APK from weixin.qq.com in Downloads and cos installs it for you.",
         ),
+        AppKind::Alipay => (
+            "Android app, via Waydroid",
+            "Finance",
+            "Opens the real Alipay for Android. cos runs Android apps with Waydroid on Linux (the phone); save Alipay's APK in Downloads and cos installs it for you.",
+        ),
         AppKind::Mail => (
             "Email, including Gmail",
             "Productivity",
@@ -210,6 +217,7 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Reminders,
             AppKind::WhatsApp,
             AppKind::WeChat,
+            AppKind::Alipay,
             AppKind::Mail,
             AppKind::Vpn,
             AppKind::Phone,

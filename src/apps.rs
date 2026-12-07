@@ -41,6 +41,8 @@ pub enum AppKind {
     WhatsApp,
     /// WeChat for Android, run through Waydroid (see `android.rs`).
     WeChat,
+    /// Alipay for Android, run through Waydroid (see `android.rs`).
+    Alipay,
     /// Email over IMAP/SMTP (see `mail.rs`).
     Mail,
     /// The phone's VPN, e.g. Cloudflare WARP (see `vpn_app.rs`).
@@ -151,7 +153,7 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 23] = [
+    pub const ALL: [AppKind; 24] = [
         AppKind::Mail,
         AppKind::Music,
         AppKind::Weather,
@@ -173,6 +175,7 @@ impl AppKind {
         AppKind::Clock,
         AppKind::WhatsApp,
         AppKind::WeChat,
+        AppKind::Alipay,
         AppKind::Vpn,
         AppKind::Store,
     ];
@@ -201,6 +204,7 @@ impl AppKind {
             AppKind::Reminders => "Reminders",
             AppKind::WhatsApp => "WhatsApp",
             AppKind::WeChat => "WeChat",
+            AppKind::Alipay => "Alipay",
             AppKind::Mail => "Mail",
             AppKind::Vpn => "VPN",
             AppKind::Web(i) => WEB_APPS[i as usize].name,
@@ -225,6 +229,7 @@ impl AppKind {
                 | AppKind::Reminders
                 | AppKind::WhatsApp
                 | AppKind::WeChat
+                | AppKind::Alipay
                 | AppKind::Mail
                 | AppKind::Vpn
                 | AppKind::Web(_)
@@ -270,6 +275,7 @@ impl AppKind {
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
             AppKind::WhatsApp => (hex(0x5ee08a), hex(0x14a84b)),
             AppKind::WeChat => (hex(0x4cd964), hex(0x07a83c)),
+            AppKind::Alipay => (hex(0x4aa8ff), hex(0x0a5fe0)),
             AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
             AppKind::Vpn => (hex(0xffa940), hex(0xe8590c)),
             AppKind::Web(i) => {
@@ -676,6 +682,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Reminders
         | AppKind::WhatsApp
         | AppKind::WeChat
+        | AppKind::Alipay
         | AppKind::Mail
         | AppKind::Vpn
         | AppKind::Settings => body(app, kind),
@@ -882,7 +889,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Camera => crate::camera::view(app),
         AppKind::Notes => crate::notes::view(app),
         AppKind::Reminders => crate::reminders::view(app),
-        AppKind::WhatsApp | AppKind::WeChat => crate::android::view(app),
+        AppKind::WhatsApp | AppKind::WeChat | AppKind::Alipay => crate::android::view(app),
         AppKind::Mail => crate::mail::view(app),
         AppKind::Vpn => crate::vpn_app::view(app),
         // Web apps run in the Browser and never show on their own.

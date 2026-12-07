@@ -1,4 +1,4 @@
-//! Android apps through Waydroid: WhatsApp and WeChat.
+//! Android apps through Waydroid: WhatsApp, WeChat and Alipay.
 //!
 //! cos can't run an APK itself. On Linux (e.g. postmarketOS on the phone)
 //! it hands Android apps to [Waydroid](https://waydro.id), which runs a
@@ -34,9 +34,10 @@ pub struct AndroidApp {
     pub site: &'static str,
 }
 
-pub const APPS: [AndroidApp; 2] = [
+pub const APPS: [AndroidApp; 3] = [
     AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android" },
     AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com" },
+    AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com" },
 ];
 
 /// The Android app behind an app icon, if it is one.
