@@ -26,6 +26,12 @@ install -Dm644 china-ipv6.txt /usr/local/share/cos/china-ipv6.txt
 install -Dm755 70-cos-china-direct /etc/NetworkManager/dispatcher.d/70-cos-china-direct
 install -Dm644 cos-china-dns.conf /etc/NetworkManager/dnsmasq.d/cos-china-dns.conf
 u=${SUDO_USER:-cos}; install -d -o "$u" -g "$u" /var/lib/cos
+# Camera photos also go to Android's gallery (for scanning QR codes from a
+# photo in WeChat or Alipay): a root helper, allowed without a password.
+install -Dm755 cos-android-photo /usr/local/libexec/cos-android-photo
+echo "$u ALL=(root) NOPASSWD: /usr/local/libexec/cos-android-photo" > /tmp/cos-android-photo.sudoers
+visudo -cqf /tmp/cos-android-photo.sudoers && install -m440 /tmp/cos-android-photo.sudoers /etc/sudoers.d/cos-android-photo
+rm -f /tmp/cos-android-photo.sudoers
 # The default time zone (Settings › General › Date & Time changes it).
 [ -n "${TZ_DEFAULT:-Asia/Singapore}" ] && timedatectl set-timezone "${TZ_DEFAULT:-Asia/Singapore}"
 echo "Installed. Log out of Phosh, then pick cos on the login screen."

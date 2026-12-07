@@ -537,7 +537,9 @@ impl App {
                 let path = dir.join(chrono::Local::now().format("IMG_%Y%m%d_%H%M%S.png").to_string());
                 match write_png(&path, w, h, &rgba) {
                     Ok(()) => {
-                        cam.message = Some(format!("Saved to ~/Pictures/cos-mobile/{}", path.file_name().unwrap_or_default().to_string_lossy()));
+                        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        cam.message = Some(format!("Saved to ~/Pictures/cos-mobile/{name}"));
+                        to_android(&name);
                         cam.last_photo = Some((img::Handle::from_rgba(w, h, rgba), path));
                     }
                     Err(e) => cam.message = Some(format!("Couldn't save the photo: {e}")),
@@ -693,4 +695,19 @@ mod libcam_tests {
         }
         assert_eq!(trim_black(w, h, &f), (3, 20));
     }
+}
+
+/// Also puts a new photo in Android's gallery (Waydroid), where Android
+/// apps such as WeChat and Alipay can pick it, e.g. to scan a QR code.
+/// Runs the phone's root helper (see `pmos/cos-android-photo`) in the
+/// background, where it's installed.
+fn to_android(name: &str) {
+    const HELPER: &str = "/usr/local/libexec/cos-android-photo";
+    if !std::path::Path::new(HELPER).exists() {
+        return;
+    }
+    let name = name.to_string();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("sudo").args(["-n", HELPER, &name]).output();
+    });
 }
