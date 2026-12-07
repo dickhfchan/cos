@@ -16,6 +16,16 @@ install -Dm644 50-cos-timedate.rules /etc/polkit-1/rules.d/50-cos-timedate.rules
 # traffic on waydroid0. Applied now, and at every boot.
 install -Dm644 60_waydroid.nft /etc/nftables.d/60_waydroid.nft
 nft -f /etc/nftables.d/60_waydroid.nft 2>/dev/null || true
+# "China direct" for the VPN: while it's up, China's IP ranges go
+# straight out and the rest through the VPN (iproute2's ip loads the
+# ranges in one go; BusyBox's can't). Chinese sites are looked up in
+# China (AliDNS). The VPN app's switch writes to /var/lib/cos.
+apk add -q iproute2
+install -Dm644 china-ipv4.txt /usr/local/share/cos/china-ipv4.txt
+install -Dm644 china-ipv6.txt /usr/local/share/cos/china-ipv6.txt
+install -Dm755 70-cos-china-direct /etc/NetworkManager/dispatcher.d/70-cos-china-direct
+install -Dm644 cos-china-dns.conf /etc/NetworkManager/dnsmasq.d/cos-china-dns.conf
+u=${SUDO_USER:-cos}; install -d -o "$u" -g "$u" /var/lib/cos
 # The default time zone (Settings › General › Date & Time changes it).
 [ -n "${TZ_DEFAULT:-Asia/Singapore}" ] && timedatectl set-timezone "${TZ_DEFAULT:-Asia/Singapore}"
 echo "Installed. Log out of Phosh, then pick cos on the login screen."

@@ -17,6 +17,17 @@ use crate::ios::{self, Palette, hex, t};
 use crate::net::NetMsg;
 use crate::shell::{App, Message};
 
+/// While this file exists, "China direct" is off (see
+/// `pmos/70-cos-china-direct`, which routes China's IP ranges around the
+/// VPN). Its folder only exists where that's installed (the phone).
+const CHINA_OFF: &str = "/var/lib/cos/china-direct-off";
+
+/// "China direct": Some(on) where it's installed.
+fn china_direct() -> Option<bool> {
+    let p = std::path::Path::new(CHINA_OFF);
+    p.parent()?.is_dir().then(|| !p.exists())
+}
+
 /// How often the exit details are checked again while the app is open.
 const RECHECK: Duration = Duration::from_secs(60);
 
@@ -35,6 +46,10 @@ pub struct Trace {
 pub enum VpnMsg {
     /// The trace page's answer, for the VPN state it was asked in.
     Traced(bool, Result<Trace, String>),
+    /// The "China direct" switch.
+    ChinaDirect(bool),
+    /// The VPN reconnected after "China direct" changed (or failed to).
+    Reapplied(Result<(), String>),
 }
 
 #[derive(Default)]
@@ -44,6 +59,11 @@ pub struct VpnState {
     pub checking: bool,
     /// When the VPN was seen to come up.
     pub since: Option<Instant>,
+    /// "China direct" (None: not installed, or not read yet).
+    pub china: Option<bool>,
+    /// Reconnecting so a "China direct" change takes effect.
+    pub reapplying: bool,
+    pub china_note: Option<String>,
 }
 
 /// Parses Cloudflare's `/cdn-cgi/trace` (`key=value` lines).
@@ -149,6 +169,9 @@ impl App {
     /// While the app is open: checks where traffic exits when the VPN state
     /// changed, or every minute.
     pub fn vpn_refresh(&mut self) -> Task<Message> {
+        if self.vpn.china.is_none() {
+            self.vpn.china = china_direct();
+        }
         let active = self.net.status.vpn.as_ref().is_some_and(|v| v.active);
         if self.vpn.checking {
             return Task::none();
@@ -168,6 +191,35 @@ impl App {
             VpnMsg::Traced(on, r) => {
                 self.vpn.checking = false;
                 self.vpn.trace = Some((on, r, Instant::now()));
+            }
+            VpnMsg::ChinaDirect(on) => {
+                let r = if on { std::fs::remove_file(CHINA_OFF) } else { std::fs::write(CHINA_OFF, b"") };
+                if let Err(e) = r {
+                    self.vpn.china_note = Some(format!("Couldn't change it: {e}"));
+                    return Task::none();
+                }
+                self.vpn.china = Some(on);
+                self.vpn.china_note = None;
+                // The routes are set when the VPN connects: reconnect it.
+                let Some(vpn) = self.net.status.vpn.as_ref().filter(|v| v.active) else { return Task::none() };
+                let name = vpn.name.clone();
+                self.vpn.reapplying = true;
+                return Task::perform(
+                    background(move || {
+                        let out = std::process::Command::new("nmcli")
+                            .args(["--wait", "20", "connection", "up", "id", &name])
+                            .output()
+                            .map_err(|e| e.to_string())?;
+                        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                    }),
+                    |r| cosmic::Action::App(Message::Vpn(VpnMsg::Reapplied(r.unwrap_or_else(|| Err("cancelled".into()))))),
+                );
+            }
+            VpnMsg::Reapplied(r) => {
+                self.vpn.reapplying = false;
+                self.vpn.china_note = r.err().map(|e| format!("Couldn't reconnect: {e}"));
+                // Check where traffic goes again.
+                self.vpn.trace = None;
             }
         }
         Task::none()
@@ -262,6 +314,26 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     cells.push(detail(&p, "Protocol", "WireGuard".into()));
     col = col.push(ios::section(&p, None, cells, None));
+
+    // China direct: China's sites around the VPN, the rest through it.
+    if let Some(china) = app.vpn.china {
+        let mut cell = ios::cell(t("China direct", 17.0, Weight::Normal, p.label));
+        cell = if app.vpn.reapplying {
+            cell.trailing(t("Reconnecting…", 17.0, Weight::Normal, p.secondary))
+        } else {
+            cell.trailing(ios::switch(&p, china, Message::Vpn(VpnMsg::ChinaDirect(!china))))
+        };
+        col = col.push(ios::section(&p, None, vec![cell], None));
+        let text = app.vpn.china_note.clone().unwrap_or_else(|| {
+            if china {
+                "Sites and apps in China (WeChat, Alipay, Taobao…) go straight to them, at full speed; everything else goes through the VPN.".into()
+            } else {
+                "Everything goes through the VPN, including sites in China.".into()
+            }
+        });
+        let color = if app.vpn.china_note.is_some() { p.red } else { p.secondary };
+        col = col.push(container(t(text, 13.0, Weight::Normal, color)).padding([0, 16]));
+    }
     col = col.push(
         container(t(
             "The switch in Settings ▸ VPN does the same. WARP doesn't connect by itself after a restart.",

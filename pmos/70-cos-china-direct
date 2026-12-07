@@ -1,0 +1,38 @@
+#!/bin/sh
+# cos: "China direct" for the VPN (NetworkManager dispatcher script).
+#
+# While a WireGuard VPN (e.g. Cloudflare WARP) is up, traffic to China's
+# IP ranges goes straight out through the normal connection (Wi-Fi or
+# mobile data) and everything else through the VPN. The ranges are
+# APNIC's allocations to CN, in /usr/local/share/cos/china-ipv{4,6}.txt.
+# Runs on every NetworkManager event, so the routes follow the VPN going
+# up or down and the normal connection changing (Wi-Fi <-> mobile).
+# The VPN app's "China direct" switch turns it off by creating
+# /var/lib/cos/china-direct-off.
+
+PROTO=211   # marks our routes, so they can be flushed together
+DIR=/usr/local/share/cos
+OFF=/var/lib/cos/china-direct-off
+
+ip -4 route flush proto $PROTO 2>/dev/null
+ip -6 route flush proto $PROTO 2>/dev/null
+[ -e "$OFF" ] && exit 0
+
+wg=$(nmcli -t -f TYPE,DEVICE connection show --active | awk -F: '$1=="wireguard" {print $2; exit}')
+[ -n "$wg" ] || exit 0
+
+# The normal connection's default route (lowest metric, not the VPN):
+# "via <gateway> dev <device>", or just "dev <device>".
+gateway() {
+	ip "$1" route show default table main | grep -v " dev $wg" |
+		awk '{m=0; for (i=1; i<NF; i++) if ($i=="metric") m=$(i+1); print m, $0}' |
+		sort -n | head -1 |
+		awk '{for (i=2; i<=NF; i++) if ($i=="via" || $i=="dev") printf "%s %s ", $i, $(i+1)}'
+}
+
+for v in 4 6; do
+	gw=$(gateway -$v)
+	[ -n "$gw" ] && [ -f "$DIR/china-ipv$v.txt" ] || continue
+	sed "s|^|route replace |; s|\$| $gw proto $PROTO|" "$DIR/china-ipv$v.txt" | ip -$v -batch - 2>/dev/null
+done
+exit 0
