@@ -206,6 +206,10 @@ fn glyph_for(kind: AppKind) -> String {
         // A white globe with a shield over it, on orange.
         AppKind::Vpn => r##"<circle cx="44" cy="46" r="24" fill="none" stroke="#fff" stroke-width="5"/><path d="M20 46h48M44 22c8 7 11.5 15 11.5 24S52 63 44 70c-8-7-11.5-15-11.5-24S36 29 44 22z" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M70 52l14 5v10c0 9-6 15-14 18-8-3-14-9-14-18V57z" fill="#fff"/><path d="M64 68l4.5 4.5L77 64" fill="none" stroke="#e8590c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         // An original chat-bubble mark (not WhatsApp's logo).
+        // Simple original marks, shown until the real apps are installed.
+        AppKind::RedNote => r##"<rect x="28" y="22" width="44" height="56" rx="6" fill="#fff"/><path d="M38 38h24M38 50h24M38 62h14" stroke="#ff2442" stroke-width="5" stroke-linecap="round"/>"##.into(),
+        AppKind::Douyin => r##"<path d="M54 22v40a10 10 0 1 1-10-10" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M54 22c2 9 8 15 17 16" fill="none" stroke="#25f4ee" stroke-width="7" stroke-linecap="round"/>"##.into(),
+        AppKind::Taobao => r##"<path d="M27 38h46l-4 38H31z" fill="#fff"/><path d="M40 38v-6a10 10 0 0 1 20 0v6" fill="none" stroke="#fff" stroke-width="6"/>"##.into(),
         // An original mark: a wallet with a coin (not Alipay's logo).
         AppKind::Alipay => r##"<rect x="18" y="30" width="64" height="44" rx="9" fill="#fff"/><path d="M26 30l34-12c3-1 6 1 6 4v8z" fill="#fff" fill-opacity=".75"/><rect x="58" y="44" width="24" height="16" rx="5" fill="#0a5fe0" fill-opacity=".18"/><circle cx="67" cy="52" r="4" fill="#0a5fe0"/>"##.into(),
         // An original mark: two overlapping speech bubbles (not WeChat's logo).

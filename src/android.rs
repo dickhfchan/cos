@@ -1,4 +1,5 @@
-//! Android apps through Waydroid: WhatsApp, WeChat and Alipay.
+//! Android apps through Waydroid: WhatsApp, WeChat, Alipay, RedNote,
+//! Douyin and Taobao.
 //!
 //! cos can't run an APK itself. On Linux (e.g. postmarketOS on the phone)
 //! it hands Android apps to [Waydroid](https://waydro.id), which runs a
@@ -40,10 +41,13 @@ pub struct AndroidApp {
     pub icon_bg: u32,
 }
 
-pub const APPS: [AndroidApp; 3] = [
+pub const APPS: [AndroidApp; 6] = [
     AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android", real_icon: true, icon_bg: 0x25d366 },
     AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com", real_icon: true, icon_bg: 0x04d268 },
     AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com", real_icon: true, icon_bg: 0x1777fd },
+    AndroidApp { kind: AppKind::RedNote, name: "RedNote", package: "com.xingin.xhs", apk_words: &["xiaohongshu", "rednote", "xhs"], site: "xiaohongshu.com", real_icon: true, icon_bg: 0xff2442 },
+    AndroidApp { kind: AppKind::Douyin, name: "Douyin", package: "com.ss.android.ugc.aweme.mobile", apk_words: &["douyin", "aweme"], site: "douyin.com", real_icon: true, icon_bg: 0x0b0b16 },
+    AndroidApp { kind: AppKind::Taobao, name: "Taobao", package: "com.taobao.taobao", apk_words: &["taobao"], site: "taobao.com", real_icon: true, icon_bg: 0xfd5c00 },
 ];
 
 /// The Android app behind an app icon, if it is one.

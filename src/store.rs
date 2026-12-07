@@ -23,7 +23,7 @@ use crate::shell::{App, Message};
 const INSTALL_TIME: Duration = Duration::from_millis(1400);
 
 /// Home-screen apps (besides the dock) on a fresh install.
-pub const DEFAULT_HOME: [AppKind; 20] = [
+pub const DEFAULT_HOME: [AppKind; 23] = [
     AppKind::Calendar,
     AppKind::Photos,
     AppKind::Camera,
@@ -42,6 +42,9 @@ pub const DEFAULT_HOME: [AppKind; 20] = [
     AppKind::WhatsApp,
     AppKind::WeChat,
     AppKind::Alipay,
+    AppKind::RedNote,
+    AppKind::Douyin,
+    AppKind::Taobao,
     AppKind::Mail,
     AppKind::Vpn,
 ];
@@ -180,6 +183,21 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Finance",
             "Opens the real Alipay for Android. cos runs Android apps with Waydroid on Linux (the phone); save Alipay's APK in Downloads and cos installs it for you.",
         ),
+        AppKind::RedNote => (
+            "Android app, via Waydroid",
+            "Social",
+            "Opens the real RedNote (Xiaohongshu) for Android. cos runs Android apps with Waydroid on Linux (the phone); save its APK in Downloads and cos installs it for you.",
+        ),
+        AppKind::Douyin => (
+            "Android app, via Waydroid",
+            "Entertainment",
+            "Opens the real Douyin (TikTok in China) for Android. cos runs Android apps with Waydroid on Linux (the phone); save its APK from douyin.com in Downloads and cos installs it for you.",
+        ),
+        AppKind::Taobao => (
+            "Android app, via Waydroid",
+            "Shopping",
+            "Opens the real Taobao for Android. cos runs Android apps with Waydroid on Linux (the phone); save its APK in Downloads and cos installs it for you.",
+        ),
         AppKind::Mail => (
             "Email, including Gmail",
             "Productivity",
@@ -218,6 +236,9 @@ fn catalog() -> Vec<AppKind> {
             AppKind::WhatsApp,
             AppKind::WeChat,
             AppKind::Alipay,
+            AppKind::RedNote,
+            AppKind::Douyin,
+            AppKind::Taobao,
             AppKind::Mail,
             AppKind::Vpn,
             AppKind::Phone,
