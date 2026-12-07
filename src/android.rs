@@ -154,6 +154,27 @@ fn ensure_session() -> Result<(), String> {
     Err("Android didn't start in time".into())
 }
 
+/// What Waydroid's full-screen window's app id (or title) contains.
+const ANDROID_WINDOW: &str = "waydroid";
+
+/// Makes sure Android's full-screen window is open, and in front: opens it
+/// (`waydroid show-full-ui`, which keeps running) if there's none, e.g.
+/// after a restart, and waits for it.
+fn show_android() {
+    if crate::toplevel::raise(ANDROID_WINDOW).unwrap_or(true) {
+        return; // raised (or this compositor can't tell)
+    }
+    if Command::new("waydroid").arg("show-full-ui").spawn().is_err() {
+        return;
+    }
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(500));
+        if crate::toplevel::raise(ANDROID_WINDOW).unwrap_or(true) {
+            return;
+        }
+    }
+}
+
 impl App {
     /// The Android app being shown.
     fn android_current(&self) -> &'static AndroidApp {
@@ -215,7 +236,11 @@ impl App {
                 return cosmic::task::future(async move {
                     let r = background(move || {
                         ensure_session()?;
+                        show_android();
                         run("waydroid", &["app", "launch", package])?;
+                        // Android's window to the front (cos may be over it).
+                        std::thread::sleep(Duration::from_millis(300));
+                        let _ = crate::toplevel::raise(ANDROID_WINDOW);
                         Ok(format!("{name} is open in Android. Press Volume Up to switch between it and cos."))
                     })
                     .await

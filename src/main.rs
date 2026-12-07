@@ -29,6 +29,7 @@ mod search;
 mod settings;
 mod stocks;
 mod touch;
+mod toplevel;
 mod view;
 mod vpn_app;
 mod widgets;

@@ -1711,6 +1711,8 @@ dependencies = [
  "servo",
  "ureq",
  "url",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "webpki-roots 1.0.12",
  "zbus 5.19.0",
 ]
