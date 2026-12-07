@@ -53,7 +53,9 @@ pub enum BrowserMsg {
 static URL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("browser-url"));
 
 /// Favourites on the start page: (title, url, tile colour).
-const FAVOURITES: [(&str, &str, u32); 8] = [
+const FAVOURITES: [(&str, &str, u32); 10] = [
+    ("Google", "https://www.google.com/", 0x4285f4),
+    ("Baidu", "https://www.baidu.com/", 0x2932e1),
     ("Servo", "https://servo.org/", 0x2c6bed),
     ("Wikipedia", "https://en.m.wikipedia.org/", 0x5a5a5f),
     ("Hacker News", "https://news.ycombinator.com/", 0xff6600),
