@@ -492,6 +492,24 @@ fn root<'a>(app: &'a App, p: &Palette) -> Element<'a, Message> {
                     .trailing(ios::switch(p, on, Message::Net(crate::net::NetMsg::Data(!on)))),
             );
         }
+        // A saved VPN (e.g. Cloudflare WARP) gets a switch, as on iOS.
+        if let Some(vpn) = &app.net.status.vpn {
+            connectivity.push(
+                ios::cell(
+                    column![
+                        label(p, "VPN"),
+                        match &app.net.vpn_note {
+                            Some(why) => t(why.clone(), 14.0, Weight::Normal, p.red),
+                            None => t(vpn.name.clone(), 14.0, Weight::Normal, p.secondary),
+                        },
+                    ]
+                    .spacing(1)
+                    .into(),
+                )
+                .icon(row_icon(icons::GLOBE, p.blue))
+                .trailing(ios::switch(p, vpn.active, Message::Net(crate::net::NetMsg::Vpn(!vpn.active)))),
+            );
+        }
         connectivity.extend([
             page_cell(p, Page::Bluetooth, Some(if app.bluetooth { "On".into() } else { "Off".into() })),
             page_cell(p, Page::Battery, battery_text(app)),

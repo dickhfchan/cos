@@ -201,6 +201,16 @@ fn status_bar_with<'a>(app: &'a App, color: Color, left: Element<'a, Message>) -
     if app.wifi_shown() {
         right = right.push(widget::svg(icons::handle(icons::IOS_WIFI, color, 2.4)).width(18).height(18));
     }
+    if app.net.status.vpn.as_ref().is_some_and(|v| v.active) {
+        right = right.push(
+            container(t("VPN", 11.0, Weight::Bold, color))
+                .padding([0, 3])
+                .class(theme::Container::custom(move |_| container::Style {
+                    border: Border { color, width: 1.2, radius: 3.5.into() },
+                    ..Default::default()
+                })),
+        );
+    }
     right = right.push(widget::svg(icons::handle(&icons::ios_battery(app.settings.battery.map_or(1.0, |b| b.0)), color, 1.0)).width(28).height(28));
     container(
         row![

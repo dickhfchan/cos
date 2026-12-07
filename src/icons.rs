@@ -512,6 +512,7 @@ pub const FLASHLIGHT: &str = r#"<path d="M8 3h8v4l-2 3v10a2 2 0 0 1-4 0V10L8 7z"
 pub const CAMERA: &str = r#"<path d="M4 8.5a2 2 0 0 1 2-2h2l1.5-2h5L16 6.5h2a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.6" r="3.4"/>"#;
 pub const SEARCH: &str = r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>"#;
 pub const LOCK: &str = r#"<rect x="5" y="10.5" width="14" height="10" rx="2.4"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>"#;
+pub const GLOBE: &str = r#"<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5s1.2-6.1 3.6-8.5z"/>"#;
 pub const CELLULAR: &str = r#"<path d="M12 20V9M8 6.5a5.5 5.5 0 0 0 0 7M16 6.5a5.5 5.5 0 0 1 0 7M5 4a9.5 9.5 0 0 0 0 12M19 4a9.5 9.5 0 0 1 0 12"/>"#;
 pub const PLAY: &str = r#"<path d="M8 5.5l11 6.5-11 6.5z" fill="COLOR"/>"#;
 pub const FORWARD: &str = r#"<path d="M4 6l8 6-8 6zM12 6l8 6-8 6z" fill="COLOR"/>"#;

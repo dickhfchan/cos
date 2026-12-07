@@ -3,7 +3,8 @@
 //! On a postmarketOS phone this runs `nmcli` on its own thread: it reads
 //! the radios, the Wi-Fi networks in range and the mobile data connection
 //! every few seconds, and carries out what Settings and Control Centre ask
-//! for (Wi-Fi on/off, join or forget a network, mobile data on/off).
+//! for (Wi-Fi on/off, join or forget a network, mobile data on/off, VPN
+//! on/off).
 //! NetworkManager lets the active session do this without a password.
 //!
 //! Without NetworkManager (macOS, or a PC without it) nothing is managed:
@@ -50,6 +51,15 @@ pub struct Status {
     /// Mobile data is switched on (connects by itself).
     pub data_on: bool,
     pub data_connected: bool,
+    /// The saved VPN (WireGuard, or a NetworkManager VPN plugin), if any.
+    pub vpn: Option<Vpn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Vpn {
+    /// The NetworkManager connection's name, e.g. "Cloudflare WARP".
+    pub name: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +74,8 @@ pub enum Cmd {
     Forget(String),
     /// Airplane mode: Wi-Fi off (the modem layer powers the modem down).
     Airplane(bool),
+    /// Connect or disconnect the saved VPN.
+    Vpn(String, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +83,8 @@ pub enum Event {
     Status(Status),
     /// A user action finished: Ok(message) or Err(reason).
     Done(Result<String, String>),
+    /// Switching the VPN failed: the reason.
+    VpnFailed(String),
 }
 
 static COMMANDS: Mutex<Option<mpsc::Sender<Cmd>>> = Mutex::new(None);
@@ -122,8 +136,11 @@ fn run(out: &Out, cmds: &mpsc::Receiver<Cmd>) {
         match cmds.recv_timeout(POLL) {
             Ok(cmd) => {
                 let r = apply(&cmd, last.as_ref());
+                if let (Cmd::Vpn(..), Err(e)) = (&cmd, &r) {
+                    let _ = out.unbounded_send(Event::VpnFailed(e.clone()));
+                }
                 // Report failures, and joins (which take a while) either way.
-                if r.is_err() || matches!(cmd, Cmd::Join(..) | Cmd::JoinEnterprise { .. }) {
+                else if r.is_err() || matches!(cmd, Cmd::Join(..) | Cmd::JoinEnterprise { .. }) {
                     let _ = out.unbounded_send(Event::Done(r));
                 }
                 // Show the effect straight away.
@@ -201,16 +218,28 @@ struct Conn {
     name: String,
     kind: String,
     autoconnect: bool,
+    active: bool,
 }
 
 fn connections() -> Vec<Conn> {
-    nmcli(&["-t", "-f", "NAME,TYPE,AUTOCONNECT", "connection", "show"])
-        .unwrap_or_default()
-        .lines()
+    parse_connections(&nmcli(&["-t", "-f", "NAME,TYPE,AUTOCONNECT,ACTIVE", "connection", "show"]).unwrap_or_default())
+}
+
+fn parse_connections(text: &str) -> Vec<Conn> {
+    text.lines()
         .map(fields)
-        .filter(|f| f.len() >= 3)
-        .map(|f| Conn { name: f[0].clone(), kind: f[1].clone(), autoconnect: f[2] == "yes" })
+        .filter(|f| f.len() >= 4)
+        .map(|f| Conn { name: f[0].clone(), kind: f[1].clone(), autoconnect: f[2] == "yes", active: f[3] == "yes" })
         .collect()
+}
+
+/// The VPN to offer: an active one first, else the first saved one.
+fn pick_vpn(conns: &[Conn]) -> Option<Vpn> {
+    let vpns = || conns.iter().filter(|c| c.kind == "wireguard" || c.kind == "vpn");
+    vpns()
+        .find(|c| c.active)
+        .or_else(|| vpns().next())
+        .map(|c| Vpn { name: c.name.clone(), active: c.active })
 }
 
 fn status() -> Option<Status> {
@@ -237,6 +266,7 @@ fn status() -> Option<Status> {
         data_setup: gsm.is_some(),
         data_on: data_connected || gsm.is_some_and(|c| c.autoconnect),
         data_connected,
+        vpn: pick_vpn(&conns),
     })
 }
 
@@ -302,6 +332,9 @@ fn apply(cmd: &Cmd, last: Option<&Status>) -> Result<String, String> {
             }
         }
         Cmd::Forget(ssid) => nmcli(&["connection", "delete", "id", ssid]).map(|_| String::new()),
+        Cmd::Vpn(name, on) => nmcli(&["--wait", "20", "connection", if *on { "up" } else { "down" }, "id", name])
+            .map(|_| String::new())
+            .map_err(|e| format!("Couldn't turn {name} {}: {e}", if *on { "on" } else { "off" })),
     }
 }
 
@@ -320,6 +353,7 @@ pub enum NetMsg {
     CancelJoin,
     Forget(String),
     Data(bool),
+    Vpn(bool),
 }
 
 #[derive(Default)]
@@ -336,6 +370,8 @@ pub struct NetState {
     pub joining: Option<String>,
     /// The last error (or result) to show in Settings.
     pub note: Option<String>,
+    /// Why the VPN switch didn't work, shown under it.
+    pub vpn_note: Option<String>,
 }
 
 impl App {
@@ -382,6 +418,7 @@ impl App {
                 }
                 n.status = s;
             }
+            NetMsg::Event(Event::VpnFailed(e)) => n.vpn_note = Some(e),
             NetMsg::Event(Event::Done(r)) => {
                 n.joining = None;
                 n.note = match r {
@@ -437,6 +474,12 @@ impl App {
                 n.note = None;
                 send(Cmd::Data(on));
             }
+            NetMsg::Vpn(on) => {
+                let Some(vpn) = n.status.vpn.as_mut() else { return };
+                vpn.active = on;
+                n.vpn_note = None;
+                send(Cmd::Vpn(vpn.name.clone(), on));
+            }
         }
     }
 }
@@ -444,6 +487,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_vpn() {
+        let conns = parse_connections(
+            "WeWiFi:802-11-wireless:yes:yes\nUSB Networking:802-3-ethernet:yes:yes\nCloudflare WARP:wireguard:no:no\nOffice:vpn:no:yes\n",
+        );
+        assert_eq!(pick_vpn(&conns), Some(Vpn { name: "Office".into(), active: true }));
+        assert_eq!(pick_vpn(&conns[..3]), Some(Vpn { name: "Cloudflare WARP".into(), active: false }));
+        assert_eq!(pick_vpn(&conns[..2]), None);
+    }
 
     #[test]
     fn splits_escaped_fields() {
