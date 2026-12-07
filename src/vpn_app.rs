@@ -206,11 +206,17 @@ impl App {
                 self.vpn.reapplying = true;
                 return Task::perform(
                     background(move || {
-                        let out = std::process::Command::new("nmcli")
-                            .args(["--wait", "20", "connection", "up", "id", &name])
-                            .output()
-                            .map_err(|e| e.to_string())?;
-                        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                        // Off, then on: bringing up an active tun connection
+                        // (WARP over MASQUE) again loses its device.
+                        let nmcli = |what: &str| -> Result<(), String> {
+                            let out = std::process::Command::new("nmcli")
+                                .args(["--wait", "20", "connection", what, "id", &name])
+                                .output()
+                                .map_err(|e| e.to_string())?;
+                            if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                        };
+                        nmcli("down")?;
+                        nmcli("up")
                     }),
                     |r| cosmic::Action::App(Message::Vpn(VpnMsg::Reapplied(r.unwrap_or_else(|| Err("cancelled".into()))))),
                 );
@@ -312,7 +318,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let (true, Some(since)) = (on, app.vpn.since) {
         cells.push(detail(&p, "Connected for", duration_text(since.elapsed())));
     }
-    cells.push(detail(&p, "Protocol", "WireGuard".into()));
+    let protocol = match vpn.kind.as_str() {
+        "tun" => "MASQUE (HTTP/3)",
+        "wireguard" => "WireGuard",
+        _ => "VPN",
+    };
+    cells.push(detail(&p, "Protocol", protocol.into()));
     col = col.push(ios::section(&p, None, cells, None));
 
     // China direct: China's sites around the VPN, the rest through it.

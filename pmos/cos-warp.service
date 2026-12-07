@@ -1,0 +1,13 @@
+# cos: Cloudflare WARP over MASQUE (HTTP/3), with usque
+# (github.com/Diniboy1123/usque). WireGuard to WARP is blocked in China;
+# MASQUE gets through. Carries the traffic of the "cos-warp" tun device,
+# which NetworkManager's "Cloudflare WARP" connection creates and
+# configures (addresses, routes, DNS); started and stopped with that
+# connection by /etc/NetworkManager/dispatcher.d/71-cos-warp.
+[Unit]
+Description=Cloudflare WARP over MASQUE (usque) for cos
+
+[Service]
+ExecStart=/usr/local/libexec/usque nativetun -c /etc/cos/usque.json -n cos-warp --no-iproute2 --always-reconnect
+Restart=on-failure
+RestartSec=2

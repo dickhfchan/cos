@@ -60,6 +60,9 @@ pub struct Vpn {
     /// The NetworkManager connection's name, e.g. "Cloudflare WARP".
     pub name: String,
     pub active: bool,
+    /// NetworkManager's connection type: "tun" (cos's WARP over MASQUE,
+    /// see `pmos/setup-warp-masque.sh`), "wireguard" or "vpn".
+    pub kind: String,
 }
 
 #[derive(Debug, Clone)]
@@ -234,12 +237,15 @@ fn parse_connections(text: &str) -> Vec<Conn> {
 }
 
 /// The VPN to offer: an active one first, else the first saved one.
+/// The VPN to show: the active one, or else WARP over MASQUE (a `tun`
+/// connection), then WireGuard, then any other VPN.
 fn pick_vpn(conns: &[Conn]) -> Option<Vpn> {
-    let vpns = || conns.iter().filter(|c| c.kind == "wireguard" || c.kind == "vpn");
+    const KINDS: [&str; 3] = ["tun", "wireguard", "vpn"];
+    let vpns = || conns.iter().filter(|c| KINDS.contains(&c.kind.as_str()));
     vpns()
         .find(|c| c.active)
-        .or_else(|| vpns().next())
-        .map(|c| Vpn { name: c.name.clone(), active: c.active })
+        .or_else(|| KINDS.iter().find_map(|k| vpns().find(|c| c.kind == *k)))
+        .map(|c| Vpn { name: c.name.clone(), active: c.active, kind: c.kind.clone() })
 }
 
 fn status() -> Option<Status> {
@@ -493,8 +499,11 @@ mod tests {
         let conns = parse_connections(
             "WeWiFi:802-11-wireless:yes:yes\nUSB Networking:802-3-ethernet:yes:yes\nCloudflare WARP:wireguard:no:no\nOffice:vpn:no:yes\n",
         );
-        assert_eq!(pick_vpn(&conns), Some(Vpn { name: "Office".into(), active: true }));
-        assert_eq!(pick_vpn(&conns[..3]), Some(Vpn { name: "Cloudflare WARP".into(), active: false }));
+        assert_eq!(pick_vpn(&conns), Some(Vpn { name: "Office".into(), active: true, kind: "vpn".into() }));
+        assert_eq!(pick_vpn(&conns[..3]), Some(Vpn { name: "Cloudflare WARP".into(), active: false, kind: "wireguard".into() }));
+        // WARP over MASQUE comes before the WireGuard one.
+        let both = parse_connections("WARP (WireGuard):wireguard:no:no\nCloudflare WARP:tun:no:no\n");
+        assert_eq!(pick_vpn(&both), Some(Vpn { name: "Cloudflare WARP".into(), active: false, kind: "tun".into() }));
         assert_eq!(pick_vpn(&conns[..2]), None);
     }
 

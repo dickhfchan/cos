@@ -25,6 +25,13 @@ install -Dm644 china-ipv4.txt /usr/local/share/cos/china-ipv4.txt
 install -Dm644 china-ipv6.txt /usr/local/share/cos/china-ipv6.txt
 install -Dm755 70-cos-china-direct /etc/NetworkManager/dispatcher.d/70-cos-china-direct
 install -Dm644 cos-china-dns.conf /etc/NetworkManager/dnsmasq.d/cos-china-dns.conf
+# WARP over MASQUE (setup-warp-masque.sh creates the connection): the
+# service running usque, started and stopped with the connection.
+install -Dm644 cos-warp.service /etc/systemd/system/cos-warp.service
+install -Dm755 71-cos-warp /etc/NetworkManager/dispatcher.d/71-cos-warp
+ln -sf ../71-cos-warp /etc/NetworkManager/dispatcher.d/pre-up.d/71-cos-warp
+ln -sf ../71-cos-warp /etc/NetworkManager/dispatcher.d/pre-down.d/71-cos-warp
+systemctl daemon-reload 2>/dev/null || true
 u=${SUDO_USER:-cos}; install -d -o "$u" -g "$u" /var/lib/cos
 # Camera photos also go to Android's gallery (for scanning QR codes from a
 # photo in WeChat or Alipay): a root helper, allowed without a password.

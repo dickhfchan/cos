@@ -14,12 +14,14 @@ PROTO=211   # marks our routes, so they can be flushed together
 DIR=/usr/local/share/cos
 OFF=/var/lib/cos/china-direct-off
 
-ip -4 route flush proto $PROTO 2>/dev/null
-ip -6 route flush proto $PROTO 2>/dev/null
-[ -e "$OFF" ] && exit 0
+# WARP over MASQUE (see 71-cos-warp) talks to Cloudflare here: always
+# straight out, never into its own tunnel.
+MASQUE=162.159.198.0/24
 
-wg=$(nmcli -t -f TYPE,DEVICE connection show --active | awk -F: '$1=="wireguard" {print $2; exit}')
-[ -n "$wg" ] || exit 0
+# The VPN's device: WireGuard, or the MASQUE tunnel (tun).
+wg=$(nmcli -t -f TYPE,DEVICE connection show --active | awk -F: '$1=="wireguard" || ($1=="tun" && $2=="cos-warp") {print $2; exit}')
+# 71-cos-warp asks for the MASQUE route while the tunnel is coming up.
+[ "$1" = endpoint ] && wg=cos-warp
 
 # The normal connection's default route (lowest metric, not the VPN):
 # "via <gateway> dev <device>", or just "dev <device>".
@@ -29,6 +31,14 @@ gateway() {
 		sort -n | head -1 |
 		awk '{for (i=2; i<=NF; i++) if ($i=="via" || $i=="dev") printf "%s %s ", $i, $(i+1)}'
 }
+
+ip -4 route flush proto $PROTO 2>/dev/null
+ip -6 route flush proto $PROTO 2>/dev/null
+[ -n "$wg" ] || exit 0
+
+gw4=$(gateway -4)
+[ -n "$gw4" ] && [ "$wg" = cos-warp ] && ip route replace $MASQUE $gw4 proto $PROTO
+[ -e "$OFF" ] && exit 0
 
 for v in 4 6; do
 	gw=$(gateway -$v)

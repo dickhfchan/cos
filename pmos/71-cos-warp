@@ -1,0 +1,21 @@
+#!/bin/sh
+# cos: starts usque (cos-warp.service) when NetworkManager brings up the
+# "Cloudflare WARP" tun connection (device cos-warp), and stops it when
+# it goes down. Also in pre-up.d, so usque is attached before the
+# connection counts as up. NetworkManager dispatcher script.
+[ "$1" = cos-warp ] || exit 0
+case "$2" in
+pre-up | up)
+	ip link set cos-warp mtu 1280 2>/dev/null
+	# usque's own connection to Cloudflare must not go into the tunnel.
+	/etc/NetworkManager/dispatcher.d/70-cos-china-direct endpoint
+	systemctl start cos-warp.service
+	# Forget answers Android (Waydroid's dnsmasq) got without the VPN:
+	# in China some are fake (DNS poisoning).
+	[ "$2" = up ] && [ -f /run/waydroid-lxc/dnsmasq.pid ] && kill -HUP "$(cat /run/waydroid-lxc/dnsmasq.pid)" 2>/dev/null
+	;;
+pre-down | down)
+	systemctl stop cos-warp.service
+	;;
+esac
+exit 0
