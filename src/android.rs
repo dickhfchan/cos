@@ -32,12 +32,15 @@ pub struct AndroidApp {
     pub apk_words: &'static [&'static str],
     /// Where to download the APK.
     pub site: &'static str,
+    /// Show the app's own icon (saved by Waydroid when it's installed)
+    /// rather than cos's drawn one.
+    pub real_icon: bool,
 }
 
 pub const APPS: [AndroidApp; 3] = [
-    AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android" },
-    AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com" },
-    AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com" },
+    AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android", real_icon: false },
+    AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com", real_icon: false },
+    AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com", real_icon: true },
 ];
 
 /// The Android app behind an app icon, if it is one.

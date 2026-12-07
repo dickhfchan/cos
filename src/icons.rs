@@ -486,7 +486,34 @@ fn icon_handle(kind: AppKind) -> svg::Handle {
     h
 }
 
+/// The Android app's own icon, as Waydroid saved it when installing the
+/// app (for apps that show their real icon; see `android.rs`).
+fn android_icon(kind: AppKind) -> Option<std::path::PathBuf> {
+    let a = crate::android::android_app(kind).filter(|a| a.real_icon)?;
+    let home = std::env::var_os("HOME")?;
+    let p = std::path::Path::new(&home).join(".local/share/waydroid/data/icons").join(format!("{}.png", a.package));
+    p.is_file().then_some(p)
+}
+
+/// An Android icon (often round) on a rounded square of the app's colour,
+/// so it sits with cos's own icons.
+fn android_tile<'a, M: 'a>(p: std::path::PathBuf, kind: AppKind, size: f32, opacity: f32) -> Element<'a, M> {
+    let (_, mut bg) = kind.colors();
+    bg.a *= opacity;
+    let img = cosmic::widget::image(cosmic::widget::image::Handle::from_path(p))
+        .width(Length::Fixed(size * 0.96))
+        .height(Length::Fixed(size * 0.96))
+        .opacity(opacity);
+    cosmic::widget::container(img)
+        .center(Length::Fixed(size))
+        .class(crate::ios::solid(bg, size * 0.225))
+        .into()
+}
+
 pub fn app_icon<'a, M: 'a>(kind: AppKind, size: f32) -> Element<'a, M> {
+    if let Some(p) = android_icon(kind) {
+        return android_tile(p, kind, size, 1.0);
+    }
     svg(icon_handle(kind))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
@@ -538,6 +565,9 @@ pub fn analog_clock(h: u32, m: u32, sec: u32) -> svg::Handle {
 }
 
 pub fn app_icon_faded<'a, M: 'a>(kind: AppKind, size: f32, opacity: f32) -> Element<'a, M> {
+    if let Some(p) = android_icon(kind) {
+        return android_tile(p, kind, size, opacity.clamp(0.0, 1.0));
+    }
     svg(icon_handle(kind))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))

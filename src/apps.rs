@@ -275,7 +275,7 @@ impl AppKind {
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
             AppKind::WhatsApp => (hex(0x5ee08a), hex(0x14a84b)),
             AppKind::WeChat => (hex(0x4cd964), hex(0x07a83c)),
-            AppKind::Alipay => (hex(0x4aa8ff), hex(0x0a5fe0)),
+            AppKind::Alipay => (hex(0x4aa8ff), hex(0x1f7ffd)),
             AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
             AppKind::Vpn => (hex(0xffa940), hex(0xe8590c)),
             AppKind::Web(i) => {
