@@ -35,12 +35,15 @@ pub struct AndroidApp {
     /// Show the app's own icon (saved by Waydroid when it's installed)
     /// rather than cos's drawn one.
     pub real_icon: bool,
+    /// The colour at the edge of its (round) icon, filling the rounded
+    /// square behind it.
+    pub icon_bg: u32,
 }
 
 pub const APPS: [AndroidApp; 3] = [
-    AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android", real_icon: false },
-    AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com", real_icon: false },
-    AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com", real_icon: true },
+    AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android", real_icon: true, icon_bg: 0x25d366 },
+    AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com", real_icon: true, icon_bg: 0x04d268 },
+    AndroidApp { kind: AppKind::Alipay, name: "Alipay", package: "com.eg.android.AlipayGphone", apk_words: &["alipay"], site: "alipay.com", real_icon: true, icon_bg: 0x1777fd },
 ];
 
 /// The Android app behind an app icon, if it is one.
