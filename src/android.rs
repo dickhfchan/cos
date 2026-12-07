@@ -116,8 +116,10 @@ fn ensure_session() -> Result<(), String> {
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(500));
         if running() {
-            // Each Android app in its own window, so closing it returns to cos.
-            let _ = run("waydroid", &["prop", "set", "persist.waydroid.multi_windows", "true"]);
+            // Android as one full-screen window. Waydroid's per-app windows
+            // (multi_windows) turn black on the 6T as soon as Android's
+            // keyboard opens in a full-size window, and are tiny otherwise.
+            let _ = run("waydroid", &["prop", "set", "persist.waydroid.multi_windows", "false"]);
             return Ok(());
         }
     }

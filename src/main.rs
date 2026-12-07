@@ -30,6 +30,7 @@ mod settings;
 mod stocks;
 mod touch;
 mod view;
+mod vpn_app;
 mod widgets;
 
 /// Tests that point HOME at a scratch folder hold this, so they don't race

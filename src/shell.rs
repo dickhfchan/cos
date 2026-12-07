@@ -145,6 +145,7 @@ pub enum Message {
     Music(crate::music::MusicMsg),
     Weather(crate::weather::WeatherMsg),
     Stocks(crate::stocks::StocksMsg),
+    Vpn(crate::vpn_app::VpnMsg),
     Android(crate::android::AndroidMsg),
     Camera(crate::camera::CameraMsg),
     Notes(crate::notes::NotesMsg),
@@ -264,6 +265,7 @@ pub struct App {
     pub music: crate::music::MusicState,
     pub weather: crate::weather::WeatherState,
     pub stocks: crate::stocks::StocksState,
+    pub vpn: crate::vpn_app::VpnState,
     pub android: crate::android::AndroidState,
     pub camera: crate::camera::CameraState,
     pub notes: crate::notes::NotesState,
@@ -1138,6 +1140,7 @@ impl cosmic::Application for App {
             music: crate::music::MusicState::new(),
             weather: crate::weather::WeatherState::new(),
             stocks: crate::stocks::StocksState::new(),
+            vpn: Default::default(),
             android: Default::default(),
             camera: Default::default(),
             notes: crate::notes::NotesState::new(),
@@ -1328,7 +1331,8 @@ impl App {
                 let ready = self.settled_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(1));
                 let weather = if ready && self.current_app() == Some(AppKind::Weather) { self.weather_refresh(false) } else { Task::none() };
                 let stocks = if ready && self.current_app() == Some(AppKind::Stocks) { self.stocks_refresh() } else { Task::none() };
-                return Task::batch([layout, poll, self.browser_ensure(), shot, weather, stocks]);
+                let vpn = if ready && self.current_app() == Some(AppKind::Vpn) { self.vpn_refresh() } else { Task::none() };
+                return Task::batch([layout, poll, self.browser_ensure(), shot, weather, stocks, vpn]);
             }
             Message::Monitor(m) => return self.on_monitor(m),
             Message::SetLayout(p) => return self.set_layout(p),
@@ -1377,11 +1381,15 @@ impl App {
             Message::Music(m) => self.music_update(m),
             Message::Weather(m) => return self.weather_update(m),
             Message::Stocks(m) => return self.stocks_update(m),
+            Message::Vpn(m) => return self.vpn_update(m),
             Message::Android(m) => return self.android_update(m),
             Message::Camera(m) => self.camera_update(m),
             Message::Notes(m) => return self.notes_update(m),
             Message::Mail(m) => return self.mail_update(m),
-            Message::Net(m) => self.net_update(m),
+            Message::Net(m) => {
+                self.net_update(m);
+                self.vpn_seen();
+            }
             Message::Reminders(m) => return self.reminders_update(m),
             Message::Shot(shot) => {
                 if let Ok(path) = std::env::var("COS_SHOT") {

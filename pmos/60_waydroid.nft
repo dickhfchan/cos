@@ -1,0 +1,16 @@
+#!/usr/sbin/nft -f
+# Waydroid (Android apps in cos, e.g. WhatsApp): postmarketOS's firewall
+# drops traffic from waydroid0, so Android gets no address and no
+# internet. Let it get its address and DNS from Waydroid's dnsmasq, and
+# reach the internet through the phone. Installed to /etc/nftables.d/.
+
+table inet filter {
+	chain input {
+		iifname "waydroid0" udp dport bootps accept comment "accept DHCP from Waydroid"
+		iifname "waydroid0" udp dport domain accept comment "accept DNS over UDP from Waydroid"
+		iifname "waydroid0" tcp dport domain accept comment "accept DNS over TCP from Waydroid"
+	}
+	chain forward {
+		iifname "waydroid0" accept comment "accept forwarding from Waydroid"
+	}
+}

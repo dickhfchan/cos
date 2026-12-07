@@ -3,8 +3,13 @@
 # which returns to the login screen.
 
 # Sound: Phosh's session starts PulseAudio from its autostart; postmarketOS
-# routes call audio through it (callaudiod).
-pulseaudio --start --log-target=syslog
+# routes call audio through it (callaudiod). It must stay up even when
+# nothing plays: Waydroid (WhatsApp) won't start without its socket.
+pulseaudio --start --exit-idle-time=-1 --log-target=syslog
+
+# Volume Up switches between cos and Android (Waydroid runs full screen
+# over cos, where cos's own gestures can't reach).
+gsettings set org.gnome.desktop.wm.keybindings cycle-windows "['<Alt>Escape', 'XF86AudioRaiseVolume']"
 
 # The on-screen keyboard: it appears when a text field is focused.
 /usr/bin/phosh-osk-stevia --allow-replacement &

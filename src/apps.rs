@@ -41,6 +41,8 @@ pub enum AppKind {
     WhatsApp,
     /// Email over IMAP/SMTP (see `mail.rs`).
     Mail,
+    /// The phone's VPN, e.g. Cloudflare WARP (see `vpn_app.rs`).
+    Vpn,
     /// The app store.
     Store,
     /// A web app from the store catalog (index into [`WEB_APPS`]); it opens
@@ -147,7 +149,7 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 21] = [
+    pub const ALL: [AppKind; 22] = [
         AppKind::Mail,
         AppKind::Music,
         AppKind::Weather,
@@ -168,6 +170,7 @@ impl AppKind {
         AppKind::Calculator,
         AppKind::Clock,
         AppKind::WhatsApp,
+        AppKind::Vpn,
         AppKind::Store,
     ];
     pub const DOCK: [AppKind; 4] = [AppKind::Phone, AppKind::Browser, AppKind::Messages, AppKind::Settings];
@@ -195,6 +198,7 @@ impl AppKind {
             AppKind::Reminders => "Reminders",
             AppKind::WhatsApp => "WhatsApp",
             AppKind::Mail => "Mail",
+            AppKind::Vpn => "VPN",
             AppKind::Web(i) => WEB_APPS[i as usize].name,
         }
     }
@@ -217,6 +221,7 @@ impl AppKind {
                 | AppKind::Reminders
                 | AppKind::WhatsApp
                 | AppKind::Mail
+                | AppKind::Vpn
                 | AppKind::Web(_)
         )
     }
@@ -260,6 +265,7 @@ impl AppKind {
             AppKind::Reminders => (hex(0xffffff), hex(0xf0f0f4)),
             AppKind::WhatsApp => (hex(0x5ee08a), hex(0x14a84b)),
             AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
+            AppKind::Vpn => (hex(0xffa940), hex(0xe8590c)),
             AppKind::Web(i) => {
                 let (a, b) = WEB_APPS[i as usize].colors;
                 (hex(a), hex(b))
@@ -664,6 +670,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::Reminders
         | AppKind::WhatsApp
         | AppKind::Mail
+        | AppKind::Vpn
         | AppKind::Settings => body(app, kind),
         _ => {
             let back = can_back.then(|| ("Files", Message::Back));
@@ -870,6 +877,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
         AppKind::Reminders => crate::reminders::view(app),
         AppKind::WhatsApp => crate::android::view(app),
         AppKind::Mail => crate::mail::view(app),
+        AppKind::Vpn => crate::vpn_app::view(app),
         // Web apps run in the Browser and never show on their own.
         AppKind::Web(_) => crate::browser_app::view(app),
     }
