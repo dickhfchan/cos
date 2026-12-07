@@ -1,12 +1,12 @@
-//! Android apps through Waydroid: WhatsApp.
+//! Android apps through Waydroid: WhatsApp and WeChat.
 //!
 //! cos can't run an APK itself. On Linux (e.g. postmarketOS on the phone)
 //! it hands Android apps to [Waydroid](https://waydro.id), which runs a
-//! full Android system in a container and shows each Android app as its own
-//! Wayland window. The WhatsApp icon checks that Waydroid is there, installs
-//! the APK from `~/Downloads` if WhatsApp isn't installed yet, and launches
-//! it. Without Waydroid (macOS, or Linux without it) the app says what's
-//! needed instead.
+//! full Android system in a container, shown full screen over cos (Volume
+//! Up switches back). An Android app's icon checks that Waydroid is there,
+//! installs the APK from `~/Downloads` if the app isn't installed yet, and
+//! launches it. Without Waydroid (macOS, or Linux without it) the app says
+//! what's needed instead.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,8 +22,27 @@ use crate::apps::AppKind;
 use crate::ios::{self, t};
 use crate::shell::{App, Message};
 
-/// WhatsApp's Android package name.
-pub const WHATSAPP: &str = "com.whatsapp";
+/// An Android app cos opens through Waydroid.
+pub struct AndroidApp {
+    pub kind: AppKind,
+    pub name: &'static str,
+    /// Its Android package name.
+    pub package: &'static str,
+    /// Words an APK's file name may contain (lowercase).
+    pub apk_words: &'static [&'static str],
+    /// Where to download the APK.
+    pub site: &'static str,
+}
+
+pub const APPS: [AndroidApp; 2] = [
+    AndroidApp { kind: AppKind::WhatsApp, name: "WhatsApp", package: "com.whatsapp", apk_words: &["whatsapp"], site: "whatsapp.com/android" },
+    AndroidApp { kind: AppKind::WeChat, name: "WeChat", package: "com.tencent.mm", apk_words: &["wechat", "weixin"], site: "weixin.qq.com" },
+];
+
+/// The Android app behind an app icon, if it is one.
+pub fn android_app(kind: AppKind) -> Option<&'static AndroidApp> {
+    APPS.iter().find(|a| a.kind == kind)
+}
 
 /// What we found out about Waydroid and the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +59,8 @@ pub struct Found {
 #[derive(Debug, Clone)]
 pub enum AndroidMsg {
     Check,
-    Checked(Found),
+    /// The check's answer, for the app it was made for.
+    Checked(AppKind, Found),
     Install,
     Launch,
     /// A command finished: Ok(what happened) or Err(why it failed).
@@ -49,6 +69,8 @@ pub enum AndroidMsg {
 
 #[derive(Default)]
 pub struct AndroidState {
+    /// The Android app being shown (WhatsApp by default).
+    pub app: Option<AppKind>,
     pub found: Option<Found>,
     /// Working on something (checking, installing, launching).
     pub busy: Option<&'static str>,
@@ -77,24 +99,23 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// An APK for `package` in ~/Downloads: the newest file whose name
-/// mentions the app (e.g. `WhatsApp.apk`, `whatsapp-2.24.apk`).
-fn find_apk(name: &str) -> Option<PathBuf> {
+/// An APK for the app in ~/Downloads: the newest file whose name
+/// mentions it (e.g. `WhatsApp.apk`, `weixin8080android.apk`).
+fn find_apk(words: &[&str]) -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("HOME")?).join("Downloads");
-    let name = name.to_lowercase();
     std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
             let f = p.file_name().and_then(|f| f.to_str()).unwrap_or("").to_lowercase();
-            f.ends_with(".apk") && f.contains(&name)
+            f.ends_with(".apk") && words.iter().any(|w| f.contains(w))
         })
         .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
 
-fn check(package: &'static str, name: &'static str) -> Found {
-    let apk = find_apk(name);
+fn check(package: &'static str, words: &'static [&'static str]) -> Found {
+    let apk = find_apk(words);
     let Ok(status) = run("waydroid", &["status"]) else {
         return Found { waydroid: false, initialized: false, installed: false, apk };
     };
@@ -127,24 +148,36 @@ fn ensure_session() -> Result<(), String> {
 }
 
 impl App {
-    /// Opening WhatsApp: check, then launch if it's installed.
-    pub fn android_open(&mut self) -> Task<Message> {
+    /// The Android app being shown.
+    fn android_current(&self) -> &'static AndroidApp {
+        self.android.app.and_then(android_app).unwrap_or(&APPS[0])
+    }
+
+    /// Opening an Android app: check, then launch if it's installed.
+    pub fn android_open(&mut self, kind: AppKind) -> Task<Message> {
+        if self.android.app != Some(kind) {
+            self.android = AndroidState { app: Some(kind), ..Default::default() };
+        }
         self.android.launch_after_check = true;
         self.android_update(AndroidMsg::Check)
     }
 
     pub fn android_update(&mut self, msg: AndroidMsg) -> Task<Message> {
+        let a = self.android_current();
         let s = &mut self.android;
         match msg {
             AndroidMsg::Check => {
                 s.busy = Some("Checking…");
-                return cosmic::task::future(async {
-                    let f = background(|| check(WHATSAPP, "whatsapp")).await;
+                let (kind, package, words) = (a.kind, a.package, a.apk_words);
+                return cosmic::task::future(async move {
+                    let f = background(move || check(package, words)).await;
                     let f = f.unwrap_or(Found { waydroid: false, initialized: false, installed: false, apk: None });
-                    Message::Android(AndroidMsg::Checked(f))
+                    Message::Android(AndroidMsg::Checked(kind, f))
                 });
             }
-            AndroidMsg::Checked(f) => {
+            // An answer for another app (switched while checking).
+            AndroidMsg::Checked(kind, _) if kind != a.kind => {}
+            AndroidMsg::Checked(_, f) => {
                 s.busy = None;
                 let go = std::mem::take(&mut s.launch_after_check) && f.installed;
                 s.found = Some(f);
@@ -169,13 +202,14 @@ impl App {
                 });
             }
             AndroidMsg::Launch => {
-                s.busy = Some("Opening WhatsApp…");
+                s.busy = Some("Opening…");
                 s.note = None;
-                return cosmic::task::future(async {
-                    let r = background(|| {
+                let (name, package) = (a.name, a.package);
+                return cosmic::task::future(async move {
+                    let r = background(move || {
                         ensure_session()?;
-                        run("waydroid", &["app", "launch", WHATSAPP])?;
-                        Ok("WhatsApp is open in its own window. Close it to come back here.".to_string())
+                        run("waydroid", &["app", "launch", package])?;
+                        Ok(format!("{name} is open in Android. Press Volume Up to switch between it and cos."))
                     })
                     .await
                     .unwrap_or_else(|| Err("cancelled".into()));
@@ -202,6 +236,8 @@ impl App {
 pub fn view(app: &App) -> Element<'_, Message> {
     let p = ios::palette(app);
     let s = &app.android;
+    let a = app.android_current();
+    let name = a.name;
     let m = |msg: AndroidMsg| Message::Android(msg);
     let green = ios::hex(0x1fa855);
     let button = |label: &'static str, msg: Message| -> Element<'_, Message> {
@@ -222,14 +258,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
 
     let (headline, detail, actions): (String, String, Vec<Element<'_, Message>>) = match (&s.found, s.busy) {
-        (_, Some(busy)) => (busy.into(), "This can take a moment the first time Android starts.".into(), vec![]),
+        (_, Some(busy)) => (if busy == "Opening…" { format!("Opening {name}…") } else { busy.into() }, "This can take a moment the first time Android starts.".into(), vec![]),
         (None, None) => ("Checking…".into(), String::new(), vec![]),
         (Some(f), None) if !f.waydroid => (
             "Android apps need Waydroid".into(),
             if cfg!(target_os = "linux") {
-                "WhatsApp is an Android app. Install Waydroid (`sudo apk add waydroid` on postmarketOS), run `sudo waydroid init`, then come back here.".into()
+                format!("{name} is an Android app. Install Waydroid (`sudo apk add waydroid` on postmarketOS), run `sudo waydroid init`, then come back here.")
             } else {
-                "WhatsApp is an Android app, and cos runs Android apps with Waydroid, which needs Linux. Try this on the phone (postmarketOS), where Waydroid is available.".into()
+                format!("{name} is an Android app, and cos runs Android apps with Waydroid, which needs Linux. Try this on the phone (postmarketOS), where Waydroid is available.")
             },
             vec![link("Check Again", m(AndroidMsg::Check))],
         ),
@@ -239,19 +275,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
             vec![link("Check Again", m(AndroidMsg::Check))],
         ),
         (Some(f), None) if f.installed => (
-            "WhatsApp".into(),
-            "Runs in Android (Waydroid) in its own window.".into(),
-            vec![button("Open WhatsApp", m(AndroidMsg::Launch))],
+            name.into(),
+            "Runs in Android (Waydroid), full screen. Volume Up switches between it and cos.".into(),
+            vec![button("Open", m(AndroidMsg::Launch))],
         ),
         (Some(f), None) => match &f.apk {
             Some(apk) => (
-                "Install WhatsApp".into(),
+                format!("Install {name}"),
                 format!("Found {} in Downloads.", apk.file_name().and_then(|f| f.to_str()).unwrap_or("an APK")),
                 vec![button("Install", m(AndroidMsg::Install)), link("Check Again", m(AndroidMsg::Check))],
             ),
             None => (
-                "Get the WhatsApp APK".into(),
-                "Download WhatsApp's APK from whatsapp.com/android and save it in Downloads (a name with “whatsapp” in it, ending .apk), then tap Check Again.".into(),
+                format!("Get the {name} APK"),
+                format!("Download {name}'s APK from {} and save it in Downloads (a name with “{}” in it, ending .apk), then tap Check Again.", a.site, a.apk_words[0]),
                 vec![link("Check Again", m(AndroidMsg::Check))],
             ),
         },
@@ -259,7 +295,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let mut body = column![
         widget::space::vertical().height(Length::Fixed(90.0)),
-        container(crate::view::app_tile(AppKind::WhatsApp, 96.0)).center_x(Length::Fill),
+        container(crate::view::app_tile(a.kind, 96.0)).center_x(Length::Fill),
         widget::space::vertical().height(Length::Fixed(18.0)),
         container(t(headline, 26.0, Weight::Bold, p.label)).center_x(Length::Fill),
         container(widget::text(detail).size(16).align_x(Alignment::Center).class(cosmic::theme::Text::Color(p.secondary)))

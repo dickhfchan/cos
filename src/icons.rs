@@ -206,6 +206,8 @@ fn glyph_for(kind: AppKind) -> String {
         // A white globe with a shield over it, on orange.
         AppKind::Vpn => r##"<circle cx="44" cy="46" r="24" fill="none" stroke="#fff" stroke-width="5"/><path d="M20 46h48M44 22c8 7 11.5 15 11.5 24S52 63 44 70c-8-7-11.5-15-11.5-24S36 29 44 22z" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M70 52l14 5v10c0 9-6 15-14 18-8-3-14-9-14-18V57z" fill="#fff"/><path d="M64 68l4.5 4.5L77 64" fill="none" stroke="#e8590c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         // An original chat-bubble mark (not WhatsApp's logo).
+        // An original mark: two overlapping speech bubbles (not WeChat's logo).
+        AppKind::WeChat => r##"<path d="M42 22c-15.5 0-28 10.3-28 23 0 7 3.8 13.3 9.8 17.5L21 72l11-5.3c3.1.9 6.4 1.3 10 1.3 1 0 2 0 3-.1C44 65.6 43.5 63 43.5 60.5 43.5 48.6 55 39 69.6 38.3 66.3 28.8 55.2 22 42 22z" fill="#fff"/><path d="M70 43c-13.3 0-24 8.7-24 19.5S56.7 82 70 82c2.7 0 5.3-.4 7.7-1.1L87 85l-2.3-7.6c5-3.6 8.3-8.9 8.3-14.9C93 51.7 82.7 43 70 43z" fill="#fff" fill-opacity=".92"/><circle cx="32" cy="40" r="3.6" fill="#07a83c"/><circle cx="51" cy="40" r="3.6" fill="#07a83c"/><circle cx="62" cy="58" r="3" fill="#07a83c"/><circle cx="78" cy="58" r="3" fill="#07a83c"/>"##.into(),
         AppKind::WhatsApp => r##"<path d="M50 20c-17.7 0-32 12.6-32 28.2 0 8.4 4.2 16 10.9 21.1L25 81l13.6-6.2c3.6 1.1 7.4 1.6 11.4 1.6 17.7 0 32-12.6 32-28.2S67.7 20 50 20z" fill="#fff"/><circle cx="37" cy="48" r="4.5" fill="#1fb457"/><circle cx="50" cy="48" r="4.5" fill="#1fb457"/><circle cx="63" cy="48" r="4.5" fill="#1fb457"/>"##.into(),
     }
 }

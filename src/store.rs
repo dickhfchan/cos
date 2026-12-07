@@ -168,6 +168,11 @@ fn info(kind: AppKind) -> (&'static str, &'static str, &'static str) {
             "Social",
             "Opens the real WhatsApp for Android. cos runs Android apps with Waydroid on Linux (the phone); save WhatsApp's APK in Downloads and cos installs it for you.",
         ),
+        AppKind::WeChat => (
+            "Android app, via Waydroid",
+            "Social",
+            "Opens the real WeChat for Android. cos runs Android apps with Waydroid on Linux (the phone); save WeChat's APK from weixin.qq.com in Downloads and cos installs it for you.",
+        ),
         AppKind::Mail => (
             "Email, including Gmail",
             "Productivity",
@@ -204,6 +209,7 @@ fn catalog() -> Vec<AppKind> {
             AppKind::Notes,
             AppKind::Reminders,
             AppKind::WhatsApp,
+            AppKind::WeChat,
             AppKind::Mail,
             AppKind::Vpn,
             AppKind::Phone,

@@ -631,8 +631,8 @@ impl App {
         if k == AppKind::Browser {
             return self.browser_ensure();
         }
-        if k == AppKind::WhatsApp {
-            return self.android_open();
+        if crate::android::android_app(k).is_some() {
+            return self.android_open(k);
         }
         if k == AppKind::Mail {
             return self.mail_open();
