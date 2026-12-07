@@ -47,6 +47,9 @@ struct Shared {
     /// WebViews whose page closed itself (`window.close()`).
     closed: RefCell<Vec<WebViewId>>,
     ctx: RefCell<Option<Rc<dyn RenderingContext>>>,
+    /// The page text field that wants the keyboard: (control, its WebView,
+    /// its area in device pixels). Set while a field is focused.
+    ime: RefCell<Option<(servo::EmbedderControlId, WebViewId, servo::DeviceIntRect)>>,
 }
 
 /// One delegate shared by every tab; events are keyed by WebView id.
@@ -70,6 +73,19 @@ impl WebViewDelegate for Delegate {
     }
     fn notify_closed(&self, webview: WebView) {
         self.0.closed.borrow_mut().push(webview.id());
+    }
+    fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {
+        // A focused text field: bring up the keyboard for it. Other
+        // controls (select pickers, dialogs) aren't shown yet.
+        if let servo::EmbedderControl::InputMethod(c) = control {
+            *self.0.ime.borrow_mut() = Some((c.id(), webview.id(), c.position()));
+        }
+    }
+    fn hide_embedder_control(&self, _: WebView, id: servo::EmbedderControlId) {
+        let mut ime = self.0.ime.borrow_mut();
+        if ime.as_ref().is_some_and(|(shown, ..)| *shown == id) {
+            *ime = None;
+        }
     }
 }
 
@@ -132,6 +148,8 @@ pub struct Browser {
     ctx: Rc<SoftwareRenderingContext>,
     delegate: Rc<Delegate>,
     shared: Rc<Shared>,
+    /// An input-method composition is in progress in the page.
+    composing: bool,
     wake_rx: Arc<Mutex<Option<UnboundedReceiver<()>>>>,
     scale: f32,
     pending_resize: Option<(PhysicalSize<u32>, Instant)>,
@@ -178,6 +196,7 @@ impl Browser {
             ctx,
             delegate: Rc::new(Delegate(shared.clone())),
             shared,
+            composing: false,
             wake_rx: Arc::new(Mutex::new(Some(rx))),
             scale,
             pending_resize: None,
@@ -436,6 +455,7 @@ impl Browser {
         let tab = &self.tabs[i];
         tab.webview.show();
         tab.webview.set_focused(true);
+        self.composing = false;
         self.shared.dirty.borrow_mut().insert(tab.webview.id());
     }
 
@@ -567,6 +587,49 @@ impl Browser {
             WheelDelta { x, y, z: 0.0, mode: WheelMode::DeltaPixel },
             point,
         )));
+    }
+
+    /// The focused text field on the page, if any: its area in logical,
+    /// page-relative pixels. While there is one, the window asks for the
+    /// on-screen keyboard.
+    pub fn text_field(&self) -> Option<cosmic::iced::Rectangle> {
+        let tab = self.tab();
+        let (_, id, r) = (*self.shared.ime.borrow())?;
+        if tab.start_page || id != tab.webview.id() {
+            return None;
+        }
+        let s = self.scale;
+        Some(cosmic::iced::Rectangle::new(
+            cosmic::iced::Point::new(r.min.x as f32 / s, r.min.y as f32 / s),
+            Size::new(r.width() as f32 / s, r.height() as f32 / s),
+        ))
+    }
+
+    /// Text from an input method (the on-screen keyboard, or a compose
+    /// method on a desktop). A preedit shows in-progress text in the
+    /// focused field (selected); `commit` makes it final. Servo inserts
+    /// composition text on `Update` and only fixes it in place on `End`.
+    pub fn compose(&mut self, text: String, commit: bool) {
+        use servo::{CompositionEvent, CompositionState, ImeEvent};
+        if !commit && text.is_empty() && !self.composing {
+            return;
+        }
+        let mut states = Vec::new();
+        if !self.composing {
+            states.push(CompositionState::Start);
+        }
+        states.push(CompositionState::Update);
+        if commit {
+            states.push(CompositionState::End);
+        }
+        self.composing = !commit;
+        let webview = &self.tabs[self.active].webview;
+        for state in states {
+            webview.notify_input_event(InputEvent::Ime(ImeEvent::Composition(CompositionEvent {
+                state,
+                data: text.clone(),
+            })));
+        }
     }
 
     /// Keyboard input for text fields on the page.

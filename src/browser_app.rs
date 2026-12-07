@@ -27,6 +27,8 @@ pub enum BrowserMsg {
     Viewport(Size),
     Wheel(mouse::ScrollDelta, Pt),
     Key(keyboard::Event),
+    /// Text from the input method (on-screen keyboard) for a page field.
+    InputMethod(cosmic::iced::advanced::input_method::Event),
     UrlInput(String),
     UrlEdit(bool),
     UrlSubmit,
@@ -280,6 +282,16 @@ impl App {
                             b.key(&k);
                         }
                     }
+                    BrowserMsg::InputMethod(e) => {
+                        use cosmic::iced::advanced::input_method::Event as Ime;
+                        if !b.tab().start_page {
+                            match e {
+                                Ime::Preedit(text, _) => b.compose(text, false),
+                                Ime::Commit(text) => b.compose(text, true),
+                                Ime::Opened | Ime::Closed => {}
+                            }
+                        }
+                    }
                     BrowserMsg::Back => {
                         b.back();
                     }
@@ -432,6 +444,8 @@ struct PageInfo {
     can_forward: bool,
     frame: Vec<(cosmic::iced::advanced::image::Handle, u32)>,
     tab_count: usize,
+    /// The page's focused text field, if any (page-relative).
+    text_field: Option<cosmic::iced::Rectangle>,
 }
 
 fn page_info(app: &App) -> PageInfo {
@@ -447,6 +461,7 @@ fn page_info(app: &App) -> PageInfo {
             can_forward: b.can_go_forward() || (tab.start_page && tab.url().is_some()),
             frame: tab.frame.clone(),
             tab_count: b.tabs().len(),
+            text_field: b.text_field(),
         };
     }
     let _ = app;
@@ -459,6 +474,7 @@ fn page_info(app: &App) -> PageInfo {
         can_forward: false,
         frame: Vec::new(),
         tab_count: 0,
+        text_field: None,
     }
 }
 
@@ -490,7 +506,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .edges(false)
         .on_fingers(|f| Message::Browser(BrowserMsg::Fingers(f)))
         .on_resize(|s| Message::Browser(BrowserMsg::Viewport(s)))
-        .on_wheel(|d, pos| Message::Browser(BrowserMsg::Wheel(d, pos)));
+        .on_wheel(|d, pos| Message::Browser(BrowserMsg::Wheel(d, pos)))
+        .text_field(info.text_field, |e| Message::Browser(BrowserMsg::InputMethod(e)));
 
     column![page, bottom_bar(app, &p, &info)].into()
 }
