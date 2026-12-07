@@ -54,7 +54,9 @@ static URL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("browser-
 
 /// Favourites on the start page: (title, url, tile colour).
 const FAVOURITES: [(&str, &str, u32); 10] = [
-    ("Google", "https://www.google.com/", 0x4285f4),
+    // /ncr: "no country redirect". Phones Google places in China (as WARP
+    // users there are) are otherwise sent to google.cn/m, a 404.
+    ("Google", "https://www.google.com/ncr", 0x4285f4),
     ("Baidu", "https://www.baidu.com/", 0x2932e1),
     ("Servo", "https://servo.org/", 0x2c6bed),
     ("Wikipedia", "https://en.m.wikipedia.org/", 0x5a5a5f),
