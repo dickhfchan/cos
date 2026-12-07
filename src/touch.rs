@@ -19,6 +19,7 @@ use cosmic::iced::advanced::layout::{self, Layout};
 use cosmic::iced::advanced::renderer::{self, Renderer as _};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Shell, Widget, mouse, overlay};
+use cosmic::iced::advanced::input_method::{self, InputMethod};
 use cosmic::iced::keyboard::{self, Modifiers};
 use cosmic::iced::{
     Background, Border, Color, Event, Length, Point, Rectangle, Size, Vector, touch, window,
@@ -156,6 +157,10 @@ pub struct TouchSurface<'a, Message> {
     show_touches: bool,
     on_resize: Option<Box<dyn Fn(Size) -> Message + 'a>>,
     on_wheel: Option<Box<dyn Fn(mouse::ScrollDelta, Pt) -> Message + 'a>>,
+    /// A text field inside the content (surface-relative) that wants the
+    /// keyboard, and where input-method text goes.
+    text_field: Option<Rectangle>,
+    on_input_method: Option<Box<dyn Fn(input_method::Event) -> Message + 'a>>,
 }
 
 pub fn touch_surface<'a, Message>(content: impl Into<Element<'a, Message>>) -> TouchSurface<'a, Message> {
@@ -168,6 +173,8 @@ pub fn touch_surface<'a, Message>(content: impl Into<Element<'a, Message>>) -> T
         show_touches: false,
         on_resize: None,
         on_wheel: None,
+        text_field: None,
+        on_input_method: None,
     }
 }
 
@@ -203,6 +210,19 @@ impl<'a, Message> TouchSurface<'a, Message> {
     /// Reports mouse-wheel / trackpad scrolling over the surface.
     pub fn on_wheel(mut self, f: impl Fn(mouse::ScrollDelta, Pt) -> Message + 'a) -> Self {
         self.on_wheel = Some(Box::new(f));
+        self
+    }
+
+    /// Asks for the keyboard (on a phone, the on-screen one) while the
+    /// content has a focused text field at `field` (surface-relative), and
+    /// reports the input method's text.
+    pub fn text_field(
+        mut self,
+        field: Option<Rectangle>,
+        f: impl Fn(input_method::Event) -> Message + 'a,
+    ) -> Self {
+        self.text_field = field;
+        self.on_input_method = Some(Box::new(f));
         self
     }
 
@@ -380,6 +400,18 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
             },
             Event::Window(window::Event::RedrawRequested(now)) => {
                 gestures.extend(state.rec.tick(*now));
+                if let Some(field) = self.text_field {
+                    shell.request_input_method(&InputMethod::<String>::Enabled {
+                        cursor: Rectangle::new(Point::new(bounds.x + field.x, bounds.y + field.y), field.size()),
+                        purpose: input_method::Purpose::Normal,
+                        preedit: None,
+                    });
+                }
+            }
+            Event::InputMethod(e) if self.text_field.is_some() => {
+                if let Some(f) = &self.on_input_method {
+                    shell.publish(f(e.clone()));
+                }
             }
             _ => {}
         }
