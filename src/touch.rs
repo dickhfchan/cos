@@ -131,6 +131,12 @@ impl MouseMode {
 #[derive(Debug, Default)]
 struct State {
     rec: Recognizer,
+    /// How far an enclosing scrollable has moved the content, for this
+    /// touch sequence. Scrollables shift the cursor but not touch
+    /// positions, so inside a scrolled list a touch would hit the wrong
+    /// place (e.g. swipe the wrong inbox row). The window's cursor follows
+    /// the finger, so the difference between the two is the shift.
+    scroll_shift: cosmic::iced::Vector,
     modifiers: Modifiers,
     cursor: Option<Pt>,
     /// Active mouse emulation for the current press.
@@ -315,8 +321,15 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchSurface<'_, Message> {
                     | touch::Event::FingerLifted { id, position }
                     | touch::Event::FingerLost { id, position } => (id.0, *position),
                 };
-                let p = rel(pos, bounds);
                 let known = state.rec.fingers().any(|(f, _)| f == id);
+                if matches!(t, touch::Event::FingerPressed { .. }) && state.rec.fingers().next().is_none() {
+                    let shift = cursor.position().map(|c| c - pos).unwrap_or_default();
+                    // A scroll moves along one axis; anything else is a
+                    // cursor that hasn't caught up with the finger.
+                    state.scroll_shift = if shift.x.abs() < 0.5 || shift.y.abs() < 0.5 { shift } else { Default::default() };
+                }
+                let pos = pos + state.scroll_shift;
+                let p = rel(pos, bounds);
                 match t {
                     touch::Event::FingerPressed { .. } => {
                         if bounds.contains(pos) {
