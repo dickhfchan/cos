@@ -49,7 +49,11 @@ install -Dm644 cos-warp.service /etc/systemd/system/cos-warp.service
 install -Dm755 71-cos-warp /etc/NetworkManager/dispatcher.d/71-cos-warp
 ln -sf ../71-cos-warp /etc/NetworkManager/dispatcher.d/pre-up.d/71-cos-warp
 ln -sf ../71-cos-warp /etc/NetworkManager/dispatcher.d/pre-down.d/71-cos-warp
+# Reconnects the VPN when its tunnel stops carrying traffic.
+install -Dm755 cos-warp-watchdog /usr/local/libexec/cos-warp-watchdog
+install -Dm644 cos-warp-watchdog.service /etc/systemd/system/cos-warp-watchdog.service
 systemctl daemon-reload 2>/dev/null || true
+systemctl enable --now cos-warp-watchdog.service 2>/dev/null || true
 u=${SUDO_USER:-cos}; install -d -o "$u" -g "$u" /var/lib/cos
 # Camera photos also go to Android's gallery (for scanning QR codes from a
 # photo in WeChat or Alipay): a root helper, allowed without a password.

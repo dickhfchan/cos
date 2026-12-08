@@ -1,0 +1,31 @@
+#!/bin/sh
+# cos: reconnects the VPN when its tunnel stops carrying traffic.
+# usque can stay "connected" to Cloudflare while nothing gets through, and
+# it doesn't notice by itself; with the VPN on, name lookups go through
+# the tunnel too, so everything stops (Mail: "Can't find the server").
+# Every 30 s, while the VPN is on and the phone has a network, asks
+# Cloudflare whether the request came through WARP; after three failures
+# in a row (about 90 s) takes the connection down and up again, as
+# switching the VPN off and on does. Run by cos-warp-watchdog.service.
+conn="Cloudflare WARP"
+fails=0
+while :; do
+	sleep 30
+	if ! systemctl is-active -q cos-warp.service || ! ip route show default | grep -qv cos-warp; then
+		fails=0
+		continue
+	fi
+	if curl -s -m 10 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | grep -q '^warp=on'; then
+		fails=0
+		continue
+	fi
+	fails=$((fails + 1))
+	echo "tunnel check failed ($fails)"
+	[ "$fails" -ge 3 ] || continue
+	echo "reconnecting $conn"
+	nmcli connection down "$conn" >/dev/null 2>&1
+	sleep 2
+	nmcli connection up "$conn" >/dev/null 2>&1 || echo "reconnect failed"
+	fails=0
+	sleep 30
+done

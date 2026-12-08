@@ -1,0 +1,12 @@
+# cos: reconnects the VPN when its tunnel goes silent (cos-warp-watchdog).
+[Unit]
+Description=Reconnect cos's VPN when its tunnel stops carrying traffic
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/libexec/cos-warp-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
