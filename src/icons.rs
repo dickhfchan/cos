@@ -209,6 +209,8 @@ fn glyph_for(kind: AppKind) -> String {
         // Simple original marks, shown until the real apps are installed.
         AppKind::RedNote => r##"<rect x="28" y="22" width="44" height="56" rx="6" fill="#fff"/><path d="M38 38h24M38 50h24M38 62h14" stroke="#ff2442" stroke-width="5" stroke-linecap="round"/>"##.into(),
         AppKind::Douyin => r##"<path d="M54 22v40a10 10 0 1 1-10-10" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M54 22c2 9 8 15 17 16" fill="none" stroke="#25f4ee" stroke-width="7" stroke-linecap="round"/>"##.into(),
+        // A peak with a terminal prompt: Linux apps.
+        AppKind::Postmarketos => r##"<path d="M14 76l24-38 12 16 10-12 26 34z" fill="#fff"/><path d="M30 64l7-5-7-5M41 66h10" fill="none" stroke="#0f9d48" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>"##.into(),
         AppKind::Taobao => r##"<path d="M27 38h46l-4 38H31z" fill="#fff"/><path d="M40 38v-6a10 10 0 0 1 20 0v6" fill="none" stroke="#fff" stroke-width="6"/>"##.into(),
         // An original mark: a wallet with a coin (not Alipay's logo).
         AppKind::Alipay => r##"<rect x="18" y="30" width="64" height="44" rx="9" fill="#fff"/><path d="M26 30l34-12c3-1 6 1 6 4v8z" fill="#fff" fill-opacity=".75"/><rect x="58" y="44" width="24" height="16" rx="5" fill="#0a5fe0" fill-opacity=".18"/><circle cx="67" cy="52" r="4" fill="#0a5fe0"/>"##.into(),

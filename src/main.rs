@@ -28,6 +28,7 @@ mod reminders;
 mod search;
 mod settings;
 mod stocks;
+mod pmos_switch;
 mod touch;
 mod toplevel;
 mod view;

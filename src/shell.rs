@@ -127,6 +127,8 @@ pub enum Message {
     Resized(Size),
     Launch(AppKind),
     Back,
+    /// The postmarketOS app's button: leave cos for Phosh.
+    SwitchToPhosh,
     Lock,
     ClosePanel,
     // Display / layout
@@ -246,6 +248,8 @@ pub struct App {
     pub volume: f32,
     pub wallpaper: usize,
     pub alerts: crate::notify::NotifyState,
+    /// Why the postmarketOS app couldn't switch to Phosh.
+    pub pmos_error: Option<String>,
 
     // Display / layout.
     pub layout_pref: LayoutPref,
@@ -1125,6 +1129,7 @@ impl cosmic::Application for App {
             volume: 0.6,
             wallpaper: crate::settings::load_wallpaper(),
             alerts: crate::notify::NotifyState::new(),
+            pmos_error: None,
             layout_pref: LayoutPref::Auto,
             monitor: None,
             home_monitor: None,
@@ -1399,6 +1404,11 @@ impl App {
                 }
             }
             Message::Back => self.back(),
+            Message::SwitchToPhosh => {
+                if let Err(e) = crate::pmos_switch::switch() {
+                    self.pmos_error = Some(e);
+                }
+            }
             Message::Lock => {
                 self.end_edit();
                 self.go_home();

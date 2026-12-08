@@ -49,6 +49,8 @@ pub enum AppKind {
     Douyin,
     /// Taobao for Android, run through Waydroid.
     Taobao,
+    /// Switches to Phosh, postmarketOS's own interface, for its Linux apps.
+    Postmarketos,
     /// Email over IMAP/SMTP (see `mail.rs`).
     Mail,
     /// The phone's VPN, e.g. Cloudflare WARP (see `vpn_app.rs`).
@@ -159,7 +161,7 @@ pub const WEB_APPS: [WebApp; 8] = [
 ];
 
 impl AppKind {
-    pub const ALL: [AppKind; 27] = [
+    pub const ALL: [AppKind; 28] = [
         AppKind::Mail,
         AppKind::Music,
         AppKind::Weather,
@@ -185,6 +187,7 @@ impl AppKind {
         AppKind::RedNote,
         AppKind::Douyin,
         AppKind::Taobao,
+        AppKind::Postmarketos,
         AppKind::Vpn,
         AppKind::Store,
     ];
@@ -217,6 +220,7 @@ impl AppKind {
             AppKind::RedNote => "RedNote",
             AppKind::Douyin => "Douyin",
             AppKind::Taobao => "Taobao",
+            AppKind::Postmarketos => "postmarketOS",
             AppKind::Mail => "Mail",
             AppKind::Vpn => "VPN",
             AppKind::Web(i) => WEB_APPS[i as usize].name,
@@ -245,6 +249,7 @@ impl AppKind {
                 | AppKind::RedNote
                 | AppKind::Douyin
                 | AppKind::Taobao
+                | AppKind::Postmarketos
                 | AppKind::Mail
                 | AppKind::Vpn
                 | AppKind::Web(_)
@@ -294,6 +299,7 @@ impl AppKind {
             AppKind::RedNote => (hex(0xff5a6e), hex(0xff2442)),
             AppKind::Douyin => (hex(0x2b2d3a), hex(0x161823)),
             AppKind::Taobao => (hex(0xff8a3d), hex(0xff5000)),
+            AppKind::Postmarketos => (hex(0x2bd665), hex(0x0f9d48)),
             AppKind::Mail => (hex(0x3fc8ff), hex(0x0a63f0)),
             AppKind::Vpn => (hex(0xffa940), hex(0xe8590c)),
             AppKind::Web(i) => {
@@ -704,6 +710,7 @@ pub fn view(app: &App, kind: AppKind) -> Element<'_, Message> {
         | AppKind::RedNote
         | AppKind::Douyin
         | AppKind::Taobao
+        | AppKind::Postmarketos
         | AppKind::Mail
         | AppKind::Vpn
         | AppKind::Settings => body(app, kind),
@@ -914,6 +921,7 @@ pub fn body(app: &App, kind: AppKind) -> Element<'_, Message> {
             crate::android::view(app)
         }
         AppKind::Mail => crate::mail::view(app),
+        AppKind::Postmarketos => crate::pmos_switch::view(app),
         AppKind::Vpn => crate::vpn_app::view(app),
         // Web apps run in the Browser and never show on their own.
         AppKind::Web(_) => crate::browser_app::view(app),

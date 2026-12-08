@@ -1,10 +1,27 @@
 #!/bin/sh
 # Starts cos as the phone's whole interface, in place of Phosh.
-# The phrog login screen lists it as "cos" (pmos/cos.desktop); pick Phosh
-# there to switch back.
+# The phrog login screen lists it as "cos" (pmos/cos.desktop).
 #
 # phoc is Phosh's compositor without the Phosh shell: it gives cos the
 # whole screen, scales it for the 6T's display (pmos/phoc.ini) and runs
 # the on-screen keyboard.
-export XDG_CURRENT_DESKTOP=cos XDG_SESSION_DESKTOP=cos XDG_SESSION_TYPE=wayland
-exec phoc -C /usr/local/share/cos/phoc.ini -E /usr/local/libexec/cos-session-run
+#
+# cos's postmarketOS app hands over to Phosh, for the phone's Linux (apk)
+# apps: it leaves "phosh" in $XDG_RUNTIME_DIR/cos-next-session and quits.
+# Phosh then runs in this same login, and logging out of Phosh comes back
+# to cos. Quitting cos any other way ends the session as before.
+next="${XDG_RUNTIME_DIR:-/tmp}/cos-next-session"
+while :; do
+    rm -f "$next"
+    (
+        export XDG_CURRENT_DESKTOP=cos XDG_SESSION_DESKTOP=cos XDG_SESSION_TYPE=wayland COS_SESSION=1
+        phoc -C /usr/local/share/cos/phoc.ini -E /usr/local/libexec/cos-session-run
+    )
+    [ "$(cat "$next" 2>/dev/null)" = phosh ] || break
+    rm -f "$next"
+    (
+        export XDG_CURRENT_DESKTOP=Phosh:GNOME XDG_SESSION_DESKTOP=phosh XDG_SESSION_TYPE=wayland
+        unset COS_SESSION
+        phosh-session
+    )
+done
