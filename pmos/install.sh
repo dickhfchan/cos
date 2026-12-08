@@ -25,6 +25,12 @@ p=/var/lib/waydroid/waydroid_base.prop
 if [ -f "$p" ] && ! grep -q '^debug.renderengine.backend=' "$p"; then
 	echo 'debug.renderengine.backend=gles' >> "$p"
 fi
+# Give Android a notch at the top, like the 6T's. Waydroid hides
+# Android's status bar, so apps were told the top was 0 tall while
+# Android's built-in status-bar height said otherwise: WeChat drew its
+# header twice, and under the notch. Android keeps this setting, so this
+# only matters after Android's data is reset; it needs Android running.
+waydroid shell -- cmd overlay enable com.android.internal.display.cutout.emulation.hole 2>/dev/null || true
 # "China direct" for the VPN: while it's up, China's IP ranges go
 # straight out and the rest through the VPN (iproute2's ip loads the
 # ranges in one go; BusyBox's can't). Chinese sites are looked up in
