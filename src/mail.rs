@@ -765,6 +765,8 @@ pub enum MailMsg {
     CancelCompose,
     Delete(u32),
     Deleted(u32, Result<(), String>),
+    /// A sideways drag on an inbox row: swipe left to delete.
+    RowSwipe(u32, crate::gesture::Gesture),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -852,6 +854,14 @@ pub struct MailState {
     pub code: Option<DeviceCode>,
     /// Stops the wait for an Outlook sign-in.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// The inbox row slid sideways (swiped, or left open on its Trash
+    /// button), how far (`swipe_x`, negative) and from where the drag began.
+    pub swipe: Option<u32>,
+    pub swipe_x: crate::shell::Anim,
+    swipe_base: f32,
+    /// Messages being deleted: hidden from the inbox until the server
+    /// confirms (and shown again if it fails).
+    pub deleting: Vec<u32>,
 }
 
 impl MailState {
@@ -873,12 +883,47 @@ impl MailState {
             attempt: 0,
             code: None,
             cancel: None,
+            swipe: None,
+            swipe_x: crate::shell::Anim::default(),
+            swipe_base: 0.0,
+            deleting: Vec::new(),
         }
     }
 
     /// Debug aid for screenshots (COS_MAIL): the sign-in form for a
     /// provider, and with "-code" a sample Microsoft code.
     pub fn preview_sign_in(&mut self, v: &str) {
+        // COS_MAIL=inbox-swipe: a sample inbox with one row swiped open.
+        if v == "inbox-swipe" {
+            let now = Local::now().timestamp();
+            self.account = Some(Account {
+                provider: Provider::Gmail,
+                name: "Sam".into(),
+                email: "sam@example.com".into(),
+                password: String::new(),
+                imap_host: String::new(),
+                imap_port: 993,
+                smtp_host: String::new(),
+                smtp_port: 465,
+            });
+            let m = |uid, from: &str, subject: &str, ago, seen| Summary {
+                uid,
+                from: from.into(),
+                subject: subject.into(),
+                date: now - ago,
+                preview: "A short preview of the message, the first line or two of its text.".into(),
+                seen,
+            };
+            self.inbox = vec![
+                m(3, "Alex Chen", "Lunch on Friday?", 600, false),
+                m(2, "Travel Desk", "Your booking is confirmed", 7200, true),
+                m(1, "Newsletter", "This week's highlights", 90000, true),
+            ];
+            self.updated = Some(now);
+            self.swipe = Some(2);
+            self.swipe_x.set(-SWIPE_OPEN);
+            return;
+        }
         let key = v.trim_end_matches("-code");
         let Some(p) = Provider::ALL.into_iter().find(|p| p.key() == key) else { return };
         self.account = None;
@@ -926,6 +971,7 @@ impl App {
     }
 
     pub fn mail_update(&mut self, msg: MailMsg) -> Task<Message> {
+        let width = self.size.width;
         let s = &mut self.mail;
         match msg {
             MailMsg::Provider(p) => {
@@ -1056,6 +1102,10 @@ impl App {
                     Err(_) => {}
                 }
             }
+            // A tap on a row left open on its Trash button closes it.
+            MailMsg::Open(_) if s.swipe.is_some() && s.swipe_x.target != 0.0 => {
+                s.swipe_x.to(0.0);
+            }
             MailMsg::Open(uid) => {
                 let Some(a) = s.account.clone() else { return Task::none() };
                 s.screen = Screen::Message;
@@ -1127,11 +1177,17 @@ impl App {
             }
             MailMsg::Delete(uid) => {
                 let Some(a) = s.account.clone() else { return Task::none() };
+                if s.swipe == Some(uid) {
+                    s.swipe = None;
+                    s.swipe_x.set(0.0);
+                }
+                s.deleting.push(uid);
                 s.busy = true;
                 return job(move || delete_message(&a, uid), move |r| MailMsg::Deleted(uid, r));
             }
             MailMsg::Deleted(uid, r) => {
                 s.busy = false;
+                s.deleting.retain(|d| *d != uid);
                 match r {
                     Ok(()) => {
                         s.inbox.retain(|m| m.uid != uid);
@@ -1139,6 +1195,33 @@ impl App {
                         s.screen = Screen::Inbox;
                     }
                     Err(e) => s.error = Some(e),
+                }
+            }
+            MailMsg::RowSwipe(uid, g) => {
+                use crate::gesture::{Gesture, Phase};
+                let Gesture::Pan { fingers: 1, phase, translation, velocity, .. } = g else { return Task::none() };
+                if phase == Phase::Began {
+                    // Another row left open closes; this one starts from
+                    // where it is.
+                    if s.swipe != Some(uid) {
+                        s.swipe = Some(uid);
+                        s.swipe_x.set(0.0);
+                    }
+                    s.swipe_base = s.swipe_x.target;
+                }
+                if s.swipe != Some(uid) {
+                    return Task::none();
+                }
+                let x = s.swipe_base + translation.x;
+                // Only leftward; past the left edge of the row it resists.
+                let x = if x > 0.0 { x * 0.2 } else { x };
+                match phase {
+                    Phase::Began | Phase::Changed => s.swipe_x.set(x),
+                    Phase::Ended if x < -width * 0.55 || (velocity.x < -900.0 && x < -40.0) => {
+                        return self.mail_update(MailMsg::Delete(uid));
+                    }
+                    Phase::Ended if x < -SWIPE_OPEN * 0.5 && velocity.x < 300.0 => s.swipe_x.to(-SWIPE_OPEN),
+                    _ => s.swipe_x.to(0.0),
                 }
             }
         }
@@ -1149,6 +1232,11 @@ impl App {
 // --- view ----------------------------------------------------------------------
 
 const BLUE: u32 = 0x1a82fb;
+const RED: u32 = 0xff3b30;
+/// How far a swiped inbox row stays open to show its Trash button.
+const SWIPE_OPEN: f32 = 88.0;
+/// An inbox row's height: it's fixed so a swiped row can slide.
+const ROW_H: f32 = 108.0;
 
 // Provider badges, 100x100, in Provider::ALL order: QQ, 163, Gmail,
 // iCloud, Yahoo, Outlook, Other. The trademarks belong to their owners and are shown
@@ -1342,8 +1430,9 @@ fn inbox<'a>(app: &'a App, p: &ios::Palette) -> Element<'a, Message> {
         String::new()
     };
     let mut list = column![];
-    let n = s.inbox.len();
-    for (i, m) in s.inbox.iter().enumerate() {
+    let shown: Vec<&Summary> = s.inbox.iter().filter(|m| !s.deleting.contains(&m.uid)).collect();
+    let n = shown.len();
+    for (i, m) in shown.into_iter().enumerate() {
         let weight = if m.seen { Weight::Normal } else { Weight::Bold };
         let dot: Element<'a, Message> = if m.seen {
             widget::space::horizontal().width(Length::Fixed(10.0)).into()
@@ -1372,8 +1461,43 @@ fn inbox<'a>(app: &'a App, p: &ios::Palette) -> Element<'a, Message> {
             Message::Mail(MailMsg::Open(m.uid)),
         )
         .padding(0)
-        .width(Length::Fill);
-        list = list.push(r);
+        .width(Length::Fill)
+        .height(Length::Fixed(ROW_H));
+        // Swipe left: the row slides off a red Trash button; far enough
+        // (or fast) deletes it, part way leaves the button showing.
+        let dx = if s.swipe == Some(m.uid) { s.swipe_x.v.min(0.0) } else { 0.0 };
+        let r: Element<'a, Message> = if dx < -0.5 {
+            let trash = ios::flat(
+                container(t("Trash", 16.0, Weight::Medium, Color::WHITE)).center(Length::Fill).clip(true),
+                ios::hex(RED),
+                ios::hex(0xd70015),
+                0.0,
+                Message::Mail(MailMsg::Delete(m.uid)),
+            )
+            .padding(0)
+            .width(Length::Fixed(-dx))
+            .height(Length::Fixed(ROW_H));
+            let w = app.size.width;
+            cosmic::iced::widget::stack![
+                row![widget::space::horizontal(), trash],
+                crate::widgets::transform(r)
+                    .size(Length::Fill, Length::Fixed(ROW_H))
+                    .inner(cosmic::iced::Size::new(w, ROW_H))
+                    .offset(dx, 0.0)
+                    .overflow(),
+            ]
+            .width(Length::Fill)
+            .height(Length::Fixed(ROW_H))
+            .into()
+        } else {
+            r.into()
+        };
+        let uid = m.uid;
+        let r = crate::touch::touch_surface(r)
+            .accept(crate::touch::Accept { pan1: true, pan1_horizontal: true, ..crate::touch::Accept::NONE })
+            .edges(false)
+            .on_gesture(move |g| Message::Mail(MailMsg::RowSwipe(uid, g)));
+        list = list.push(container(r).width(Length::Fill).height(Length::Fixed(ROW_H)));
         if i + 1 < n {
             list = list.push(separator(p, 26));
         }
