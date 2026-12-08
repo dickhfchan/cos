@@ -16,6 +16,8 @@ install -Dm644 50-cos-timedate.rules /etc/polkit-1/rules.d/50-cos-timedate.rules
 # traffic on waydroid0. Applied now, and at every boot.
 install -Dm644 60_waydroid.nft /etc/nftables.d/60_waydroid.nft
 nft -f /etc/nftables.d/60_waydroid.nft 2>/dev/null || true
+install -Dm644 60-cos-waydroid-pid.conf /etc/sysctl.d/60-cos-waydroid-pid.conf
+sysctl -q -w kernel.pid_max=65535
 # "China direct" for the VPN: while it's up, China's IP ranges go
 # straight out and the rest through the VPN (iproute2's ip loads the
 # ranges in one go; BusyBox's can't). Chinese sites are looked up in
