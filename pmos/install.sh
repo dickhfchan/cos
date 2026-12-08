@@ -18,6 +18,13 @@ install -Dm644 60_waydroid.nft /etc/nftables.d/60_waydroid.nft
 nft -f /etc/nftables.d/60_waydroid.nft 2>/dev/null || true
 install -Dm644 60-cos-waydroid-pid.conf /etc/sysctl.d/60-cos-waydroid-pid.conf
 sysctl -q -w kernel.pid_max=65535
+# Android's newer Skia renderer aborts on some video frames (Douyin:
+# "Unable to generate SkImage"), freezing Android's display; the older
+# GLES one doesn't. Takes effect when Waydroid next starts.
+p=/var/lib/waydroid/waydroid_base.prop
+if [ -f "$p" ] && ! grep -q '^debug.renderengine.backend=' "$p"; then
+	echo 'debug.renderengine.backend=gles' >> "$p"
+fi
 # "China direct" for the VPN: while it's up, China's IP ranges go
 # straight out and the rest through the VPN (iproute2's ip loads the
 # ranges in one go; BusyBox's can't). Chinese sites are looked up in
