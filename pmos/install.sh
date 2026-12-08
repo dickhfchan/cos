@@ -6,6 +6,9 @@ set -eu
 cd "$(dirname "$0")"
 [ -f cos ] && install -m755 cos /usr/local/bin/cos
 install -m755 cos-session /usr/local/bin/cos-session
+# In Phosh (reached from cos's postmarketOS app): an app that goes back
+# to cos, by logging out of Phosh.
+install -Dm644 cos-return.desktop /usr/local/share/applications/cos-return.desktop
 # The Camera app reads libcamera cameras through GStreamer.
 apk add -q gstreamer-tools libcamera-gstreamer
 install -Dm755 cos-session-run /usr/local/libexec/cos-session-run

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=cos
+Comment=Go back to cos (logs out of Phosh)
+Exec=gnome-session-quit --logout --no-prompt
+Icon=go-home-symbolic
+Type=Application
+Categories=System;
+OnlyShowIn=Phosh;
