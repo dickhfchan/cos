@@ -625,7 +625,33 @@ fn fetch_message(a: &Account, uid: u32) -> Result<Full, String> {
     Ok(read_full(uid, &raw))
 }
 
+/// Deletes one message. Deletes run one at a time (quick swipes would
+/// otherwise open a connection each), and Gmail's "Temporary System
+/// Error", its answer to too many at once, is retried.
 fn delete_message(a: &Account, uid: u32) -> Result<(), String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tries = 0;
+    loop {
+        match delete_once(a, uid) {
+            Err(e) if tries < 3 && temporary(&e) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(800 * tries));
+            }
+            Err(e) if temporary(&e) => return Err(format!("The mail server is busy ({e}). Try again in a moment.")),
+            r => return r,
+        }
+    }
+}
+
+/// A server's "try again later" (Gmail: "[UNAVAILABLE] Temporary System
+/// Error"), or a dropped connection.
+fn temporary(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("unavailable") || e.contains("system error") || e.contains("try again") || e.contains("closed the connection")
+}
+
+fn delete_once(a: &Account, uid: u32) -> Result<(), String> {
     let mut s = connect(a)?;
     s.select("INBOX").map_err(imap_error)?;
     if a.provider == Provider::Gmail {
@@ -1615,6 +1641,26 @@ mod tests {
 
     /// Talks to Gmail's real servers with a made-up account: checks TLS,
     /// the IMAP greeting and SMTP, and that a bad password is reported.
+    /// Deletes a test message through a real account, the way a swipe
+    /// does: COS_MAIL_ACCOUNT names a saved account file and COS_MAIL_UID
+    /// the message. Run with `cargo test -- --ignored deletes_through`.
+    #[test]
+    #[ignore]
+    fn deletes_through_a_real_account() {
+        let text = std::fs::read_to_string(std::env::var("COS_MAIL_ACCOUNT").unwrap()).unwrap();
+        let a = Account::from_text(&text).unwrap();
+        let uid: u32 = std::env::var("COS_MAIL_UID").unwrap().parse().unwrap();
+        let r = delete_message(&a, uid);
+        eprintln!("delete: {r:?}");
+        r.unwrap();
+    }
+
+    #[test]
+    fn gmail_busy_is_temporary() {
+        assert!(temporary("[UNAVAILABLE] Temporary System Error"));
+        assert!(!temporary("Sign-in refused: [AUTHENTICATIONFAILED] Invalid credentials"));
+    }
+
     /// Run with `cargo test -- --ignored gmail`.
     #[test]
     #[ignore]
